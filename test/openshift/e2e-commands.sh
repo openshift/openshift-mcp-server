@@ -2,6 +2,8 @@
 set -euo pipefail
 
 export KUBECONFIG="${SHARED_DIR}/kubeconfig"
+# CI may supply a vendor directory that does not match this PR's go.mod.
+export GOFLAGS=-mod=mod
 
 # The ipi-aws workflow provides oc; the e2e suite expects kubectl
 if ! command -v kubectl >/dev/null 2>&1; then
