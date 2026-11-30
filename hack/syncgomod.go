@@ -1,4 +1,6 @@
-// Command syncgomod rewrites a downstream go.mod toward upstream.
+// Command syncgomod resolves a conflicted go.mod. make reconcile-go-mod runs
+// it before the generators, while go.mod is still unmerged, passing the
+// downstream stage, the upstream stage, and an output path.
 // Shared modules move to the upstream version when that version is newer.
 // A newer downstream version is an error. Upstream-only requirements are
 // kept at the upstream version. Downstream-only requirements are added.

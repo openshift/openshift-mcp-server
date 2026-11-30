@@ -16,6 +16,20 @@ downstream-autogenerate-content: ## Regenerate generated content for downstream 
 	$(MAKE) update-readme-tools
 	$(MAKE) test-update-snapshots
 
+# Reads the two index stages of a still-unmerged go.mod and writes the
+# resolved file. HEAD's go.mod is used only so the helper can compile; the
+# worktree go.mod still has conflict markers and is not read.
+.PHONY: reconcile-go-mod
+reconcile-go-mod: ## Resolve a conflicted go.mod from both index stages
+	set -eu; \
+	dir=$$(mktemp -d); \
+	trap 'rm -rf "$$dir"' EXIT; \
+	git show :2:go.mod > "$$dir/down"; \
+	git show :3:go.mod > "$$dir/up"; \
+	git show HEAD:go.mod > "$$dir/build.mod"; \
+	go run -mod=mod -modfile="$$dir/build.mod" ./hack/syncgomod.go "$$dir/down" "$$dir/up" "$$dir/out"; \
+	cp "$$dir/out" go.mod
+
 .PHONY: sync-upstream-check
 sync-upstream-check: ## Inspect upstream sync plan without publishing
 	@bash hack/sync-upstream.sh plan

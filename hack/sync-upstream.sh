@@ -19,6 +19,7 @@ RULE_KIND=()
 RULE_REGEX=()
 RULE_TEXT=()
 RULE_SOURCE=()
+RULE_TARGET=()
 
 # Shared validation, configuration, and process lifecycle helpers.
 fail() {
@@ -128,14 +129,15 @@ cleanup() {
 	if [[ -n "${TMP_DIR:-}" ]]; then rm -rf "$TMP_DIR"; fi
 }
 
-# Plaintext rules: parsing, matching, and generated-conflict resolution.
+# Plaintext rules: parsing, matching, and conflict resolution.
 #
-# Rules are KIND|regex lines in one shared dialect: Bash extended regular
-# expressions anchored to the complete repository-relative path. Kinds are
-# tags with distinct semantics; consumers select the kinds they care about
-# through rule_matches. Adding a kind means registering it below and adding
-# a consumer for it; the parser itself does not change.
-KNOWN_RULE_KINDS=(GENERATED STAGE)
+# Rules are KIND|regex lines. The regex is a Bash extended regular expression
+# anchored to the complete repository-relative path and may itself contain
+# '|'. RECONCILE rules add a make target after the last '|'. The sync runs
+# that target in the worktree, before the generators, while the merge is
+# still unmerged. The target chooses its own inputs. Adding a kind means
+# registering it below and adding a consumer for it.
+KNOWN_RULE_KINDS=(GENERATED STAGE RECONCILE)
 
 rule_kind_is_known() {
 	local kind
@@ -149,11 +151,12 @@ rule_kind_is_known() {
 
 load_rules() {
 	local file=${1:-$RULES_FILE}
-	local line kind pattern regex line_number=0
+	local line kind rest pattern target regex line_number=0
 	RULE_KIND=()
 	RULE_REGEX=()
 	RULE_TEXT=()
 	RULE_SOURCE=()
+	RULE_TARGET=()
 	[[ -r "$file" ]] || fail "rules file is missing: $file"
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		line_number=$((line_number + 1))
@@ -161,7 +164,18 @@ load_rules() {
 		[[ -z "$line" || "$line" == \#* ]] && continue
 		[[ "$line" == *'|'* ]] || fail "missing rule separator on rules line $line_number"
 		kind=${line%%|*}
-		pattern=${line#*|}
+		rest=${line#*|}
+		# RECONCILE splits the last '|': the pattern may contain '|', and the
+		# make target is whatever follows it. Other kinds are pattern only.
+		if [[ "$kind" == RECONCILE ]]; then
+			[[ "$rest" == *'|'* ]] || fail "RECONCILE rules require a make target on rules line $line_number"
+			target=${rest##*|}
+			pattern=${rest%|*}
+			[[ "$target" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "invalid make target '$target' on rules line $line_number"
+		else
+			target=""
+			pattern=$rest
+		fi
 		rule_kind_is_known "$kind" || fail "unknown rule kind '$kind' on rules line $line_number"
 		[[ -n "$pattern" ]] || fail "empty pattern on rules line $line_number"
 		[[ "$pattern" == ^* && "$pattern" == *'$' ]] || fail "regex must start with ^ and end with \$ on rules line $line_number"
@@ -176,13 +190,14 @@ load_rules() {
 		RULE_REGEX+=("$regex")
 		RULE_TEXT+=("$pattern")
 		RULE_SOURCE+=("$file:$line_number")
+		RULE_TARGET+=("$target")
 	done < "$file"
 }
 
 # rule_matches <path> <kind> [<kind> ...]
 # Succeeds when the whole repository-relative path matches a rule of any of
 # the given kinds. Kinds compose at the call site: conflict resolution uses
-# GENERATED alone, while staging uses GENERATED plus STAGE.
+# GENERATED plus RECONCILE, while staging uses GENERATED, STAGE, and RECONCILE.
 rule_matches() {
 	local path=$1 kind i
 	valid_relative_path "$path" || return 1
@@ -198,32 +213,53 @@ rule_matches() {
 	return 1
 }
 
-# go.mod is rebuilt below. Every other conflicted path must be GENERATED.
-conflicts_are_syncable() {
+# Every conflicted path must be GENERATED (rewritten later) or RECONCILE
+# (resolved by its make target before the generators run).
+all_conflicts_regenerable() {
 	local path
 	[[ ${#CONFLICT_PATHS[@]} -gt 0 ]] || return 1
 	for path in "${CONFLICT_PATHS[@]}"; do
-		[[ "$path" == go.mod ]] && continue
-		rule_matches "$path" GENERATED || return 1
+		rule_matches "$path" GENERATED RECONCILE || return 1
 	done
 }
 
-# Called only after git merge left go.mod unmerged. Generators, including
-# go mod tidy, run after this and may rewrite the file again.
-resolve_conflicted_go_mod() {
-	local down_file=$TMP_DIR/go.mod.down up_file=$TMP_DIR/go.mod.up out=$TMP_DIR/go.mod.out err
-	git -C "$WORKTREE" show :2:go.mod > "$down_file"
-	git -C "$WORKTREE" show :3:go.mod > "$up_file"
-	if ! err=$(go -C "$UPSTREAM_SYNC_ROOT/.." run -mod=readonly ./hack/syncgomod.go "$down_file" "$up_file" "$out" 2>&1); then
-		INTEGRATION_NOTE=$err
-		return 1
-	fi
-	cp -- "$out" "$WORKTREE/go.mod"
-	git -C "$WORKTREE" add -- go.mod
-	if git -C "$WORKTREE" ls-files -u -- go.sum | grep -q .; then
-		git -C "$WORKTREE" checkout --theirs -- go.sum
-		git -C "$WORKTREE" add -- go.sum
-	fi
+unresolvable_conflict_list() {
+	local path
+	local -a unresolvable=()
+	for path in "${CONFLICT_PATHS[@]}"; do
+		rule_matches "$path" GENERATED RECONCILE || unresolvable+=("$path")
+	done
+	( IFS=' '; printf '%s' "${unresolvable[*]}" )
+}
+
+# Called only after git merge left paths unmerged, and before the generators.
+# Each matched RECONCILE target runs once, in rule order. The target reads
+# whatever it needs from the still-unmerged worktree and writes the resolved
+# files. go mod tidy may rewrite those files again.
+reconcile_conflicts() {
+	local path i target existing scheduled
+	local -a targets=()
+	for i in "${!RULE_KIND[@]}"; do
+		[[ "${RULE_KIND[i]}" == RECONCILE ]] || continue
+		target=${RULE_TARGET[i]}
+		scheduled=0
+		for existing in "${targets[@]}"; do
+			[[ "$existing" == "$target" ]] && scheduled=1
+		done
+		[[ "$scheduled" == 1 ]] && continue
+		for path in "${CONFLICT_PATHS[@]}"; do
+			[[ "$path" =~ ${RULE_REGEX[i]} ]] || continue
+			targets+=("$target")
+			break
+		done
+	done
+	for target in "${targets[@]}"; do
+		make -C "$WORKTREE" "$target" || { INTEGRATION_NOTE="reconcile target ${target} failed"; return 1; }
+	done
+	for path in "${CONFLICT_PATHS[@]}"; do
+		rule_matches "$path" RECONCILE || continue
+		git -C "$WORKTREE" add -- "$path" || { INTEGRATION_NOTE="could not stage the resolved $path"; return 1; }
+	done
 }
 
 load_unmerged_paths() {
@@ -255,8 +291,9 @@ conflict_markers_remain() {
 }
 
 # Stage the paths the generators are allowed to produce or rewrite: rules of
-# kind GENERATED (machine-written outputs) plus STAGE (declared side effects
-# on hand-maintained inputs such as go.mod). Changes outside those rules stay
+# kind GENERATED (machine-written outputs), STAGE (declared side effects on
+# hand-maintained inputs), and RECONCILE (inputs resolved before the
+# generators, which may rewrite them again). Changes outside those rules stay
 # unstaged so the caller's verification steps fail closed.
 stage_generated() {
 	local path
@@ -267,17 +304,17 @@ stage_generated() {
 	git -C "$WORKTREE" diff --name-only -z HEAD > "$TMP_DIR/changed.paths" || return 1
 	git -C "$WORKTREE" ls-files --others --exclude-standard -z > "$TMP_DIR/untracked.paths" || return 1
 	for path in "${CONFLICT_PATHS[@]}"; do
-		if rule_matches "$path" GENERATED STAGE; then
+		if rule_matches "$path" GENERATED STAGE RECONCILE; then
 			stage_paths+=("$path")
 		fi
 	done
 	while IFS= read -r -d '' path; do
-		if rule_matches "$path" GENERATED STAGE; then
+		if rule_matches "$path" GENERATED STAGE RECONCILE; then
 			stage_paths+=("$path")
 		fi
 	done < "$TMP_DIR/changed.paths"
 	while IFS= read -r -d '' path; do
-		if rule_matches "$path" GENERATED STAGE; then
+		if rule_matches "$path" GENERATED STAGE RECONCILE; then
 			stage_paths+=("$path")
 		fi
 	done < "$TMP_DIR/untracked.paths"
@@ -431,18 +468,18 @@ merge_in_worktree() {
 			remove_worktree
 			return 2
 		fi
-		if ! conflicts_are_syncable; then
-			INTEGRATION_NOTE="Merge conflicts include paths without regeneration rules."
+		if ! all_conflicts_regenerable; then
+			INTEGRATION_NOTE="Merge conflicts include paths without regeneration rules: $(unresolvable_conflict_list)"
 			git -C "$WORKTREE" merge --abort >/dev/null 2>&1 || true
 			remove_worktree
 			return 2
 		fi
-		if printf '%s\n' "${CONFLICT_PATHS[@]}" | grep -qx 'go.mod'; then
-			if ! resolve_conflicted_go_mod; then
-				git -C "$WORKTREE" merge --abort >/dev/null 2>&1 || true
-				remove_worktree
-				return 2
-			fi
+		# Both index stages are still present here. Resolvers run before the
+		# generators, which then see a complete file instead of conflict markers.
+		if ! reconcile_conflicts; then
+			git -C "$WORKTREE" merge --abort >/dev/null 2>&1 || true
+			remove_worktree
+			return 2
 		fi
 		has_conflicts=1
 	fi
@@ -455,7 +492,7 @@ merge_in_worktree() {
 	if [[ "$has_conflicts" == 1 ]]; then
 		# A conflict outside generated regions must remain visible and block publishing.
 		if conflict_markers_remain; then
-			INTEGRATION_NOTE="Regeneration left conflict markers in a GENERATED path."
+			INTEGRATION_NOTE="A conflicted path still contains conflict markers."
 			git -C "$WORKTREE" merge --abort >/dev/null 2>&1 || true
 			remove_worktree
 			return 2
@@ -562,16 +599,26 @@ clean_pr_body() {
 
 # Rules introspection for maintainers and CI.
 summarize_rules() {
-	local kind i count
+	local kind i count targets
 	printf 'upstream-sync rules: %d rule(s) in %s\n' "${#RULE_KIND[@]}" "$RULES_FILE"
 	for kind in "${KNOWN_RULE_KINDS[@]}"; do
 		count=0
+		targets=""
 		for i in "${!RULE_KIND[@]}"; do
 			if [[ "${RULE_KIND[i]}" == "$kind" ]]; then
 				count=$((count + 1))
+				if [[ "$kind" == RECONCILE && "$targets" != *" ${RULE_TARGET[i]} "* ]]; then
+					targets+=" ${RULE_TARGET[i]} "
+				fi
 			fi
 		done
-		printf '  %-10s %d\n' "$kind" "$count"
+		if [[ -n "$targets" ]]; then
+			targets=${targets# }
+			targets=${targets% }
+			printf '  %-10s %d  target(s): %s\n' "$kind" "$count" "$targets"
+		else
+			printf '  %-10s %d\n' "$kind" "$count"
+		fi
 	done
 }
 
@@ -586,7 +633,11 @@ explain_paths() {
 		matches=0
 		for i in "${!RULE_KIND[@]}"; do
 			if [[ "$path" =~ ${RULE_REGEX[i]} ]]; then
-				printf '  %-10s %s  %s\n' "${RULE_KIND[i]}" "${RULE_SOURCE[i]}" "${RULE_TEXT[i]}"
+				if [[ "${RULE_KIND[i]}" == RECONCILE ]]; then
+					printf '  %-10s %s  %s  target: %s\n' "${RULE_KIND[i]}" "${RULE_SOURCE[i]}" "${RULE_TEXT[i]}" "${RULE_TARGET[i]}"
+				else
+					printf '  %-10s %s  %s\n' "${RULE_KIND[i]}" "${RULE_SOURCE[i]}" "${RULE_TEXT[i]}"
+				fi
 				matches=1
 			fi
 		done
