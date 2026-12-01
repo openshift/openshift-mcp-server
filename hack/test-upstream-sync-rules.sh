@@ -152,10 +152,10 @@ gomod_case_dir=$(mktemp -d)
 trap 'rm -f "$rejection_tmp"; rm -rf "$gomod_case_dir"' EXIT
 
 write_gomod() {
-	local path=$1
-	shift
+	local path=$1 gov=$2
+	shift 2
 	{
-		printf 'module example.com/mod\n\ngo 1.22.0\n\nrequire (\n'
+		printf 'module example.com/mod\n\ngo %s\n\nrequire (\n' "$gov"
 		printf '\t%s\n' "$@"
 		printf ')\n'
 	} > "$path"
@@ -165,8 +165,8 @@ run_syncgomod() {
 	go -C "$TEST_ROOT/.." run -mod=readonly ./hack/syncgomod.go "$gomod_case_dir/down" "$gomod_case_dir/up" "$gomod_case_dir/out" 2>"$gomod_case_dir/err"
 }
 
-write_gomod "$gomod_case_dir/down" "example.com/common v1.2.0" "example.com/down-only v1.0.0"
-write_gomod "$gomod_case_dir/up" "example.com/common v1.3.0" "example.com/up-only v0.4.0 // indirect"
+write_gomod "$gomod_case_dir/down" 1.22.0 "example.com/common v1.2.0" "example.com/down-only v1.0.0"
+write_gomod "$gomod_case_dir/up" 1.22.0 "example.com/common v1.3.0" "example.com/up-only v0.4.0 // indirect"
 if run_syncgomod \
 	&& grep -q 'example.com/common v1.3.0' "$gomod_case_dir/out" \
 	&& grep -q 'example.com/down-only v1.0.0' "$gomod_case_dir/out" \
@@ -176,8 +176,8 @@ else
 	note_failure "resolve failed: $(cat "$gomod_case_dir/out" "$gomod_case_dir/err" 2>/dev/null || true)"
 fi
 
-write_gomod "$gomod_case_dir/down" "example.com/common v1.5.0"
-write_gomod "$gomod_case_dir/up" "example.com/common v1.4.0"
+write_gomod "$gomod_case_dir/down" 1.22.0 "example.com/common v1.5.0"
+write_gomod "$gomod_case_dir/up" 1.22.0 "example.com/common v1.4.0"
 if run_syncgomod; then
 	note_failure "downstream-newer module should stop the sync"
 else
@@ -187,17 +187,56 @@ else
 	esac
 fi
 
+write_gomod "$gomod_case_dir/down" 1.22.0 "example.com/common v1.2.0"
+write_gomod "$gomod_case_dir/up" 1.23.0 "example.com/common v1.2.0"
+if run_syncgomod && grep -q '^go 1.23.0$' "$gomod_case_dir/out"; then
+	pass=$((pass + 1))
+else
+	note_failure "go upgrade was not kept: $(cat "$gomod_case_dir/out" "$gomod_case_dir/err" 2>/dev/null || true)"
+fi
+
+write_gomod "$gomod_case_dir/down" 1.24.0 "example.com/common v1.2.0"
+write_gomod "$gomod_case_dir/up" 1.23.0 "example.com/common v1.2.0"
+if run_syncgomod; then
+	note_failure "downstream-newer go directive should stop the sync"
+else
+	case "$(cat "$gomod_case_dir/err")" in
+		*"go directive"*) pass=$((pass + 1)) ;;
+		*) note_failure "go downgrade note was: $(cat "$gomod_case_dir/err" 2>/dev/null || true)" ;;
+	esac
+fi
+
+# go1.21 compares less than go1.21.0. Semver treats those as equal.
+write_gomod "$gomod_case_dir/down" 1.21 "example.com/common v1.2.0"
+write_gomod "$gomod_case_dir/up" 1.21.0 "example.com/common v1.2.0"
+if run_syncgomod && grep -q '^go 1.21.0$' "$gomod_case_dir/out"; then
+	pass=$((pass + 1))
+else
+	note_failure "go1.21 to go1.21.0 was not kept: $(cat "$gomod_case_dir/out" "$gomod_case_dir/err" 2>/dev/null || true)"
+fi
+
+write_gomod "$gomod_case_dir/down" 1.21.0 "example.com/common v1.2.0"
+write_gomod "$gomod_case_dir/up" 1.21 "example.com/common v1.2.0"
+if run_syncgomod; then
+	note_failure "go1.21.0 to go1.21 should stop the sync"
+else
+	case "$(cat "$gomod_case_dir/err")" in
+		*"go directive"*) pass=$((pass + 1)) ;;
+		*) note_failure "go1.21 downgrade note was: $(cat "$gomod_case_dir/err" 2>/dev/null || true)" ;;
+	esac
+fi
+
 if command -v go >/dev/null 2>&1; then
 	repo=$(mktemp -d)
 	git -C "$repo" init -q -b main
-	write_gomod "$repo/go.mod" "example.com/common v1.0.0"
+	write_gomod "$repo/go.mod" 1.22.0 "example.com/common v1.0.0"
 	git -C "$repo" add go.mod
 	git -C "$repo" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -qm base
-	write_gomod "$repo/go.mod" "example.com/common v1.2.0" "example.com/down-only v1.0.0"
+	write_gomod "$repo/go.mod" 1.22.0 "example.com/common v1.2.0" "example.com/down-only v1.0.0"
 	git -C "$repo" add go.mod
 	git -C "$repo" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -qm down
 	git -C "$repo" checkout -q -b upstream HEAD^
-	write_gomod "$repo/go.mod" "example.com/common v1.3.0" "example.com/up-only v0.4.0"
+	write_gomod "$repo/go.mod" 1.22.0 "example.com/common v1.3.0" "example.com/up-only v0.4.0"
 	git -C "$repo" add go.mod
 	git -C "$repo" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -qm up
 	git -C "$repo" checkout -q main

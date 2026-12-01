@@ -1,14 +1,15 @@
 // Command syncgomod resolves a conflicted go.mod. make reconcile-go-mod runs
 // it before the generators, while go.mod is still unmerged, passing the
 // downstream stage, the upstream stage, and an output path.
-// Shared modules move to the upstream version when that version is newer.
-// A newer downstream version is an error. Upstream-only requirements are
-// kept at the upstream version. Downstream-only requirements are added.
-// go mod tidy may rewrite the result again.
+// Shared modules and the go directive move to the upstream version when that
+// version is newer. A newer downstream version is an error. Upstream-only
+// requirements are kept at the upstream version. Downstream-only requirements
+// are added. go mod tidy may rewrite the result again.
 package main
 
 import (
 	"fmt"
+	"go/version"
 	"os"
 	"slices"
 	"strings"
@@ -34,6 +35,11 @@ func main() {
 }
 
 func resolve(downPath, upPath string) ([]byte, error) {
+	// NOTE: We're only using the tip revisions of both branches, not the common ancestor. The only
+	// currently known gap is if upstream legitimately deleted a dep it'll look the same as a
+	// downstream-only entry. However, since it should end up unused downstream after merge,
+	// `go mod tidy` should scrub it. (There's also the chance it will still be in use downstream
+	// by downstream-only code, in which case it'll stick and that's fine.)
 	down, err := parse(downPath)
 	if err != nil {
 		return nil, err
@@ -42,11 +48,20 @@ func resolve(downPath, upPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if goVersion(down) != goVersion(up) {
-		return nil, fmt.Errorf("go directive differs (%s vs %s)", goVersion(down), goVersion(up))
-	}
 	if len(down.Replace)+len(up.Replace)+len(down.Exclude)+len(up.Exclude) > 0 {
 		return nil, fmt.Errorf("go.mod has replace or exclude directives")
+	}
+
+	downGo, upGo := goVersion(down), goVersion(up)
+	var blocked []string
+	if downGo != upGo {
+		// go.mod stores "1.22.0"; go/version wants "go1.22.0".
+		if !version.IsValid("go"+downGo) || !version.IsValid("go"+upGo) {
+			return nil, fmt.Errorf("could not compare go directive (%s vs %s)", upGo, downGo)
+		}
+		if version.Compare("go"+upGo, "go"+downGo) < 0 {
+			blocked = append(blocked, fmt.Sprintf("go directive downstream %s upstream %s", downGo, upGo))
+		}
 	}
 
 	downReq := versions(down)
@@ -62,7 +77,6 @@ func resolve(downPath, upPath string) ([]byte, error) {
 	}
 	slices.Sort(paths)
 
-	var blocked []string
 	for _, path := range paths {
 		downVer, inDown := downReq[path]
 		upVer, inUp := upReq[path]

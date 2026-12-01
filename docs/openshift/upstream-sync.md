@@ -77,7 +77,7 @@ Rule kinds are tags with distinct semantics, and callers compose them:
 
 The staging set is `GENERATED` plus `STAGE` plus `RECONCILE`: after the generators run, the script stages exactly the conflicted, changed, and new untracked paths matching any of those kinds. Generator changes outside those rules are left unstaged and stop publishing. The current `GENERATED` rules cover `go.sum`, vendor files, snapshot JSON files, `README.md`, and `docs/configuration.md`; `RECONCILE` covers `go.mod`. Conflicts in other paths stop the sync, and the failure note lists them.
 
-A conflicted `go.mod` is `RECONCILE|^go\.mod$|reconcile-go-mod`. `make reconcile-go-mod` reads the downstream and upstream index stages and writes the resolved file: shared modules move to the upstream version when that version is newer, a newer downstream version stops the sync, upstream-only requirements stay at the upstream version, and downstream-only requirements are added. Generation then continues, and `go mod tidy` may rewrite `go.mod` again.
+A conflicted `go.mod` is `RECONCILE|^go\.mod$|reconcile-go-mod`. `make reconcile-go-mod` reads the downstream and upstream index stages and writes the resolved file: shared modules and the go directive move to the upstream version when that version is newer, a newer downstream version stops the sync, upstream-only requirements stay at the upstream version, and downstream-only requirements are added. Generation then continues, and `go mod tidy` may rewrite `go.mod` again.
 
 `make downstream-autogenerate-content` runs module tidy/vendor, documentation generation, and snapshot generation. Add regeneration steps to that target. It does not stage or commit files; the sync script does that in the temporary worktree.
 
