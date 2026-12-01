@@ -79,7 +79,7 @@ func findNetObservPluginNamespace(ctx context.Context, t *testing.T, clientset k
 func getFlowCollectorConfig(ctx context.Context, t *testing.T, kubeconfig string) (flowCollectorConfig, error) {
 	t.Helper()
 
-	cmd := exec.CommandContext(ctx, "kubectl", "get", "flowcollector", "cluster", "-o", "json", "--kubeconfig", kubeconfig)
+	cmd := exec.CommandContext(ctx, kubectlPath(), "get", "flowcollector", "cluster", "-o", "json", "--kubeconfig", kubeconfig)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return flowCollectorConfig{}, fmt.Errorf("get FlowCollector cluster: %w: %s", err, strings.TrimSpace(string(output)))
@@ -137,12 +137,11 @@ func deployNetObservOperator(ctx context.Context, t *testing.T, kubeconfig strin
 
 		// No FlowCollector exists, so create the test configuration.
 		t.Logf("Creating FlowCollector")
-		cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--kubeconfig", kubeconfig)
+		cmd := exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--kubeconfig", kubeconfig)
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "Failed to create FlowCollector: %s", string(output))
 		t.Cleanup(func() {
-			cmd := exec.Command("kubectl", "delete", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--kubeconfig", kubeconfig, "--ignore-not-found")
-			_ = cmd.Run()
+			runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--ignore-not-found")
 		})
 		config, err := getFlowCollectorConfig(ctx, t, kubeconfig)
 		require.NoError(t, err, "Failed to read the FlowCollector created by the test")
@@ -160,7 +159,7 @@ func deployNetObservOperator(ctx context.Context, t *testing.T, kubeconfig strin
 
 	// Create CatalogSource (y-stream Konflux catalog)
 	t.Logf("Creating CatalogSource: netobserv-konflux-fbc")
-	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-catalogsource.yaml"), "--kubeconfig", kubeconfig)
+	cmd := exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-catalogsource.yaml"), "--kubeconfig", kubeconfig)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "Failed to create CatalogSource: %s", string(output))
 
@@ -195,25 +194,25 @@ func deployNetObservOperator(ctx context.Context, t *testing.T, kubeconfig strin
 	// Match the operator backend tests by installing the cluster-wide IDMS before
 	// subscribing to the operator.
 	t.Logf("Creating NetObserv ImageDigestMirrorSet")
-	cmd = exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-idms.yaml"), "--kubeconfig", kubeconfig)
+	cmd = exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-idms.yaml"), "--kubeconfig", kubeconfig)
 	output, err = cmd.CombinedOutput()
 	require.NoError(t, err, "Failed to create NetObserv ImageDigestMirrorSet: %s", string(output))
 
 	// Create namespaces
 	t.Logf("Creating namespaces")
-	cmd = exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-namespace.yaml"), "--kubeconfig", kubeconfig)
+	cmd = exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-namespace.yaml"), "--kubeconfig", kubeconfig)
 	output, err = cmd.CombinedOutput()
 	require.NoError(t, err, "Failed to create namespaces: %s", string(output))
 
 	// Create OperatorGroup
 	t.Logf("Creating OperatorGroup")
-	cmd = exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-group.yaml"), "--kubeconfig", kubeconfig)
+	cmd = exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-group.yaml"), "--kubeconfig", kubeconfig)
 	output, err = cmd.CombinedOutput()
 	require.NoError(t, err, "Failed to create OperatorGroup: %s", string(output))
 
 	// Create Subscription
 	t.Logf("Creating Subscription for netobserv-operator")
-	cmd = exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-subscription.yaml"), "--kubeconfig", kubeconfig)
+	cmd = exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "operator-subscription.yaml"), "--kubeconfig", kubeconfig)
 	output, err = cmd.CombinedOutput()
 	require.NoError(t, err, "Failed to create Subscription: %s", string(output))
 
@@ -259,7 +258,7 @@ func deployNetObservOperator(ctx context.Context, t *testing.T, kubeconfig strin
 	var crdOutput []byte
 	for time.Now().Before(deadline) {
 		require.NoError(t, ctx.Err(), "context canceled while waiting for FlowCollector CRD")
-		cmd = exec.CommandContext(ctx, "kubectl", "get", "crd", "flowcollectors.flows.netobserv.io", "--kubeconfig", kubeconfig)
+		cmd = exec.CommandContext(ctx, kubectlPath(), "get", "crd", "flowcollectors.flows.netobserv.io", "--kubeconfig", kubeconfig)
 		crdOutput, crdErr = cmd.CombinedOutput()
 		if crdErr == nil {
 			t.Logf("FlowCollector CRD is available")
@@ -272,7 +271,7 @@ func deployNetObservOperator(ctx context.Context, t *testing.T, kubeconfig strin
 
 	// Deploy FlowCollector
 	t.Logf("Creating FlowCollector")
-	cmd = exec.CommandContext(ctx, "kubectl", "apply", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--kubeconfig", kubeconfig)
+	cmd = exec.CommandContext(ctx, kubectlPath(), "apply", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--kubeconfig", kubeconfig)
 	output, err = cmd.CombinedOutput()
 	require.NoError(t, err, "Failed to create FlowCollector: %s", string(output))
 
@@ -366,7 +365,7 @@ func checkNetObservOperatorStatus(ctx context.Context, t *testing.T, kubeconfig 
 	}
 
 	// Check if FlowCollector CRD exists
-	cmd := exec.CommandContext(ctx, "kubectl", "get", "crd", "flowcollectors.flows.netobserv.io", "--kubeconfig", kubeconfig)
+	cmd := exec.CommandContext(ctx, kubectlPath(), "get", "crd", "flowcollectors.flows.netobserv.io", "--kubeconfig", kubeconfig)
 	if cmd.Run() != nil {
 		t.Logf("FlowCollector CRD not found, operator will be deployed")
 		return false
@@ -381,14 +380,14 @@ func waitForFlowCollector(ctx context.Context, t *testing.T, kubeconfig string) 
 	t.Helper()
 
 	t.Logf("Waiting for FlowCollector to become Ready...")
-	waitCmd := exec.CommandContext(ctx, "kubectl", "wait", "--for=condition=Ready", "flowcollector/cluster", "--timeout=10m", "--kubeconfig", kubeconfig)
+	waitCmd := exec.CommandContext(ctx, kubectlPath(), "wait", "--for=condition=Ready", "flowcollector/cluster", "--timeout=10m", "--kubeconfig", kubeconfig)
 	waitOutput, waitErr := waitCmd.CombinedOutput()
 	if waitErr == nil {
 		t.Logf("FlowCollector is ready: %s", strings.TrimSpace(string(waitOutput)))
 		return
 	}
 
-	statusCmd := exec.CommandContext(ctx, "kubectl", "get", "flowcollector", "cluster", "-o", "yaml", "--kubeconfig", kubeconfig)
+	statusCmd := exec.CommandContext(ctx, kubectlPath(), "get", "flowcollector", "cluster", "-o", "yaml", "--kubeconfig", kubeconfig)
 	statusOutput, statusErr := statusCmd.CombinedOutput()
 	if statusErr != nil {
 		require.NoError(t, waitErr, "FlowCollector did not become Ready: %s; failed to retrieve FlowCollector status: %v: %s",
@@ -468,33 +467,43 @@ func cleanupNetObservOperator(t *testing.T, kubeconfig string, createdNamespaces
 	t.Logf("Cleaning up NetObserv operator")
 
 	// Delete FlowCollector
-	cmd := exec.Command("kubectl", "delete", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--kubeconfig", kubeconfig, "--ignore-not-found")
-	_ = cmd.Run()
+	runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", filepath.Join(netobservRealManifestDir, "flowcollector.yaml"), "--ignore-not-found")
 
 	// Delete Subscription
-	cmd = exec.Command("kubectl", "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-subscription.yaml"), "--kubeconfig", kubeconfig, "--ignore-not-found")
-	_ = cmd.Run()
+	runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-subscription.yaml"), "--ignore-not-found")
 
 	// Delete OperatorGroup
-	cmd = exec.Command("kubectl", "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-group.yaml"), "--kubeconfig", kubeconfig, "--ignore-not-found")
-	_ = cmd.Run()
+	runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-group.yaml"), "--ignore-not-found")
 
 	// Delete only namespaces created by this test.
 	for _, namespace := range []string{"openshift-netobserv-operator", "netobserv"} {
 		if !createdNamespaces[namespace] {
 			continue
 		}
-		cmd = exec.Command("kubectl", "delete", "namespace", namespace, "--kubeconfig", kubeconfig, "--ignore-not-found")
-		_ = cmd.Run()
+		runNetObservCleanupKubectl(t, kubeconfig, "delete", "namespace", namespace, "--ignore-not-found")
 	}
 
 	// Delete CatalogSource
-	cmd = exec.Command("kubectl", "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-catalogsource.yaml"), "--kubeconfig", kubeconfig, "--ignore-not-found")
-	_ = cmd.Run()
+	runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-catalogsource.yaml"), "--ignore-not-found")
 
 	// Delete the ImageDigestMirrorSet.
-	cmd = exec.Command("kubectl", "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-idms.yaml"), "--kubeconfig", kubeconfig, "--ignore-not-found")
-	_ = cmd.Run()
+	runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", filepath.Join(netobservRealManifestDir, "operator-idms.yaml"), "--ignore-not-found")
+}
+
+const netObservCleanupTimeout = 2 * time.Minute
+
+func runNetObservCleanupKubectl(t *testing.T, kubeconfig string, args ...string) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), netObservCleanupTimeout)
+	defer cancel()
+
+	args = append(args, "--kubeconfig", kubeconfig)
+	cmd := exec.CommandContext(ctx, kubectlPath(), args...)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Logf("best-effort kubectl cleanup failed: %v: %s", err, strings.TrimSpace(string(output)))
+	}
 }
 
 func portForwardNetObservServiceWithTimeout(
@@ -550,17 +559,14 @@ func deployNetObservTraffic(ctx context.Context, t *testing.T, kubeconfig string
 	manifestPath := filepath.Join(netobservRealManifestDir, "traffic.yaml")
 
 	t.Cleanup(func() {
-		cmd := exec.Command("kubectl", "delete", "-f", manifestPath, "--kubeconfig", kubeconfig, "--ignore-not-found")
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Logf("best-effort cleanup of NetObserv traffic workloads failed: %v: %s", err, strings.TrimSpace(string(output)))
-		}
+		runNetObservCleanupKubectl(t, kubeconfig, "delete", "-f", manifestPath, "--ignore-not-found")
 	})
 
-	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", manifestPath, "--kubeconfig", kubeconfig)
+	cmd := exec.CommandContext(ctx, kubectlPath(), "apply", "-f", manifestPath, "--kubeconfig", kubeconfig)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "apply NetObserv traffic workloads: %s", strings.TrimSpace(string(output)))
 
-	cmd = exec.CommandContext(ctx, "kubectl", "wait", "--for=condition=Ready", "pod/netobserv-traffic-server", "pod/netobserv-traffic-client", "--timeout=3m", "--namespace=e2e-netobserv-real", "--kubeconfig", kubeconfig)
+	cmd = exec.CommandContext(ctx, kubectlPath(), "wait", "--for=condition=Ready", "pod/netobserv-traffic-server", "pod/netobserv-traffic-client", "--timeout=3m", "--namespace=e2e-netobserv-real", "--kubeconfig", kubeconfig)
 	output, err = cmd.CombinedOutput()
 	require.NoError(t, err, "wait for NetObserv traffic workloads: %s", strings.TrimSpace(string(output)))
 }
