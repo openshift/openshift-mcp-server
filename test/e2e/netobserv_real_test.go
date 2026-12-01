@@ -322,7 +322,8 @@ func isFlowCollectorMissingError(err error) bool {
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, `flowcollectors.flows.netobserv.io "cluster" not found`) ||
 		strings.Contains(message, `no matches for kind "flowcollector" in version "flows.netobserv.io`) ||
-		strings.Contains(message, `the server doesn't have a resource type "flowcollector"`)
+		strings.Contains(message, `the server doesn't have a resource type "flowcollector"`) ||
+		strings.Contains(message, `the server could not find the requested resource (get flowcollectors.flows.netobserv.io`)
 }
 
 // checkNetObservOperatorStatus checks if NetObserv operator is already deployed and ready
@@ -617,7 +618,6 @@ func TestNetObservReal(t *testing.T) {
 			if operatorMode != "deploy" {
 				t.Skipf("Invalid NETOBSERV_OPERATOR value: %s (use 'deploy')", operatorMode)
 			}
-
 			t.Logf("Ensuring NetObserv operator, FlowCollector, and Loki are ready")
 			pluginNamespace := deployNetObservOperator(ctx, t, kubeconfig, clientset)
 
@@ -632,7 +632,7 @@ namespace = "%s"
 			dep := deployServer(ctx, t, cfg, "netobserv-real",
 				withNamespace("e2e-netobserv-real"),
 				withConfig(configTOML),
-				withValues(viewClusterRoleBindingValues()),
+				withValues(netObservRealRBACValues()),
 			)
 			deployNetObservTraffic(ctx, t, kubeconfig)
 			mcpClient := test.NewMcpClient(t, nil, test.WithEndpoint(dep.serverURL+"/mcp"))
