@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/containers/kubernetes-mcp-server/internal/test"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -543,6 +544,62 @@ func portForwardNetObservServiceWithTimeout(
 	return fmt.Sprintf("http://127.0.0.1:%d", localPort), stopFn
 }
 
+func deployNetObservTraffic(ctx context.Context, t *testing.T, kubeconfig string) {
+	t.Helper()
+	manifestPath := filepath.Join(netobservRealManifestDir, "traffic.yaml")
+
+	t.Cleanup(func() {
+		cmd := exec.Command("kubectl", "delete", "-f", manifestPath, "--kubeconfig", kubeconfig, "--ignore-not-found")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("best-effort cleanup of NetObserv traffic workloads failed: %v: %s", err, strings.TrimSpace(string(output)))
+		}
+	})
+
+	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", manifestPath, "--kubeconfig", kubeconfig)
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "apply NetObserv traffic workloads: %s", strings.TrimSpace(string(output)))
+
+	cmd = exec.CommandContext(ctx, "kubectl", "wait", "--for=condition=Ready", "pod/netobserv-traffic-server", "pod/netobserv-traffic-client", "--timeout=3m", "--namespace=e2e-netobserv-real", "--kubeconfig", kubeconfig)
+	output, err = cmd.CombinedOutput()
+	require.NoError(t, err, "wait for NetObserv traffic workloads: %s", strings.TrimSpace(string(output)))
+}
+
+func waitForNetObservTraffic(ctx context.Context, t *testing.T, mcpClient *test.McpClient) {
+	t.Helper()
+
+	args := map[string]any{
+		"timeRange": makeTimeRange(15),
+		"namespace": "e2e-netobserv-real",
+		"filters":   "SrcK8S_Name=netobserv-traffic-client&DstK8S_Name=netobserv-traffic-server",
+	}
+	deadline := time.Now().Add(5 * time.Minute)
+	lastResponse := "no flow records returned"
+	for time.Now().Before(deadline) {
+		result, err := mcpClient.CallTool("netobserv_list_flows", args)
+		require.NoError(t, err, "list_flows should succeed while polling for generated traffic")
+		require.NotNil(t, result, "list_flows should return a result while polling for generated traffic")
+		require.False(t, result.IsError, "list_flows returned a tool error while polling for generated traffic: %v", result.Content)
+
+		for _, content := range result.Content {
+			textContent, ok := content.(*mcp.TextContent)
+			if !ok {
+				continue
+			}
+			lastResponse = textContent.Text
+			if strings.Contains(lastResponse, "netobserv-traffic-client") && strings.Contains(lastResponse, "netobserv-traffic-server") {
+				return
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			require.FailNow(t, "context canceled while waiting for generated traffic: "+ctx.Err().Error())
+		case <-time.After(5 * time.Second):
+		}
+	}
+	require.Failf(t, "expected generated flow did not appear within 5 minutes", "last response: %s", lastResponse)
+}
+
 // TestNetObservReal tests NetObserv MCP tools against a FlowCollector with Loki enabled.
 // Set NETOBSERV_OPERATOR=deploy to reuse a ready installation or deploy missing prerequisites.
 func TestNetObservReal(t *testing.T) {
@@ -577,17 +634,15 @@ namespace = "%s"
 				withConfig(configTOML),
 				withValues(viewClusterRoleBindingValues()),
 			)
+			deployNetObservTraffic(ctx, t, kubeconfig)
 			mcpClient := test.NewMcpClient(t, nil, test.WithEndpoint(dep.serverURL+"/mcp"))
 			t.Cleanup(mcpClient.Close)
 			return netobservRealTS.set(ctx, &netobservRealState{dep: dep, mcpClient: mcpClient})
 		}).
 		// Tier 1: Smoke Tests
-		Assess("list_flows returns actual flow data", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
+		Assess("list_flows returns generated traffic between known workloads", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
 			s := netobservRealTS.get(ctx)
-
-			assertNetobservListFlows(t, s.mcpClient, map[string]any{
-				"timeRange": makeTimeRange(15),
-			})
+			waitForNetObservTraffic(ctx, t, s.mcpClient)
 
 			return ctx
 		}).
@@ -609,13 +664,14 @@ namespace = "%s"
 
 			result, err := s.mcpClient.CallTool("netobserv_list_flows", map[string]any{
 				"timeRange": makeTimeRange(30),
-				"filters":   makeFilters("DnsFlagsResponseCode!="),
+				"filters":   "DnsFlagsResponseCode!=",
 			})
 
 			// This may return empty if no DNS flows exist, which is okay
 			// We're just checking the filter works without error
 			require.NoError(t, err, "DNS filter should not error")
 			require.NotNil(t, result, "should return result")
+			require.False(t, result.IsError, "DNS filter should not return a tool error; response: %v", result.Content)
 
 			return ctx
 		}).
