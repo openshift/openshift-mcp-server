@@ -18,10 +18,11 @@ Run the test with:
 ```sh
 NETOBSERV_OPERATOR=deploy \
 MCP_SERVER_IMAGE=registry.example.com/project/kubernetes-mcp-server:tag \
-go test -tags e2e -run '^TestNetObservReal$' -v -count=1 ./test/e2e/
+go test -timeout 30m -tags e2e -run '^TestNetObservReal$' -v -count=1 ./test/e2e/
 ```
 
 The test deploys the MCP server in `e2e-netobserv-real`. When it installs the
 operator, cleanup attempts to remove the test FlowCollector, subscription, operator
 group, namespaces created by the test, CatalogSource, and ImageDigestMirrorSet.
-Cleanup is best-effort.
+Cleanup is best-effort and may leave resources behind if deletion fails. Check the
+cluster for leftover test resources after the run.
