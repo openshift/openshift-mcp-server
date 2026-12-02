@@ -18,6 +18,10 @@ Each contains:
 - `eval-kiali-multicluster.yaml` — eval config for multicluster `kiali` tasks only (requires east/west Kind setup; see `docs/KIALI.md`)
 - `eval-tekton.yaml` — eval config for the `tekton` task suite (+ core/config)
 - `eval-netobserv.yaml` — eval config for the `netobserv` task suite (+ core/config)
+- `eval-tnf.yaml` — eval config for the `tnf` task suite (+ core/config). Requires a
+  real 2-node TNF bare metal cluster for the pacemaker/STONITH tasks;
+  `check-fencing-config` can run on any cluster after `make tnf-eval-setup`
+  (see `build/openshift/tnf.mk`)
 - `eval-all.yaml` — eval config that runs all task suites
 - `eval-core-readonly.yaml` (`builtin-openai` only so far) — eval config for the
   `core-readonly` suite. Proves a model can still complete real diagnostic

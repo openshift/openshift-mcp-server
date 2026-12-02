@@ -139,18 +139,18 @@ func checkFencingHealth(params api.ToolHandlerParams) (*api.ToolCallResult, erro
 	dynamicClient := params.DynamicClient()
 	coreClient := params.CoreV1()
 
-	var report strings.Builder
+	report := api.NewBuilderWithBudget(api.ResultLimit(params.Context))
 	var issues []string
 
 	report.WriteString("# TNF Fencing Health Check\n\n")
 
-	isTNF, topoIssues := checkInfrastructureTopology(params.Context, dynamicClient, coreClient, &report)
+	isTNF, topoIssues := checkInfrastructureTopology(params.Context, dynamicClient, coreClient, report)
 	issues = append(issues, topoIssues...)
 
-	coIssues := checkClusterOperatorHealth(params.Context, dynamicClient, &report)
+	coIssues := checkClusterOperatorHealth(params.Context, dynamicClient, report)
 	issues = append(issues, coIssues...)
 
-	bmhToNode, corrIssues := correlateMachinesWithHosts(params.Context, dynamicClient, &report)
+	bmhToNode, corrIssues := correlateMachinesWithHosts(params.Context, dynamicClient, report)
 	issues = append(issues, corrIssues...)
 
 	hosts, err := listBareMetalHosts(params.Context, dynamicClient, namespace)
@@ -166,18 +166,18 @@ func checkFencingHealth(params api.ToolHandlerParams) (*api.ToolCallResult, erro
 		report.WriteString(msg + ". This cluster may not be a bare metal deployment.\n\n")
 		issues = append(issues, msg)
 	} else {
-		fmt.Fprintf(&report, "BareMetalHosts found: %d\n\n", len(hosts))
+		writef(report, "BareMetalHosts found: %d\n\n", len(hosts))
 		for _, host := range hosts {
-			hostIssues := writeHostSection(params.Context, coreClient, &report, host, bmhToNode)
+			hostIssues := writeHostSection(params.Context, coreClient, report, host, bmhToNode)
 			issues = append(issues, hostIssues...)
 		}
 	}
 
 	if !isTNF {
-		farIssues := checkFenceAgentsRemediation(params.Context, dynamicClient, &report)
+		farIssues := checkFenceAgentsRemediation(params.Context, dynamicClient, report)
 		issues = append(issues, farIssues...)
 
-		nhcIssues := checkNodeHealthChecks(params.Context, dynamicClient, &report)
+		nhcIssues := checkNodeHealthChecks(params.Context, dynamicClient, report)
 		issues = append(issues, nhcIssues...)
 	}
 
@@ -185,16 +185,16 @@ func checkFencingHealth(params api.ToolHandlerParams) (*api.ToolCallResult, erro
 	if len(issues) == 0 {
 		report.WriteString("No fencing health issues detected.\n")
 	} else {
-		fmt.Fprintf(&report, "Found %d issue(s):\n\n", len(issues))
+		writef(report, "Found %d issue(s):\n\n", len(issues))
 		for i, issue := range issues {
-			fmt.Fprintf(&report, "%d. %s\n", i+1, issue)
+			writef(report, "%d. %s\n", i+1, issue)
 		}
 	}
 
 	return api.NewToolCallResult(report.String(), nil), nil
 }
 
-func checkInfrastructureTopology(ctx context.Context, client dynamic.Interface, coreClient corev1.CoreV1Interface, report *strings.Builder) (bool, []string) {
+func checkInfrastructureTopology(ctx context.Context, client dynamic.Interface, coreClient corev1.CoreV1Interface, report *api.BuilderWithBudget) (bool, []string) {
 	var issues []string
 	isTNF := false
 	report.WriteString("## Cluster Topology\n\n")
@@ -205,7 +205,7 @@ func checkInfrastructureTopology(ctx context.Context, client dynamic.Interface, 
 		if isCRDNotInstalled(err) {
 			report.WriteString("- Infrastructure CR: not available (may not be an OpenShift cluster)\n\n")
 		} else {
-			fmt.Fprintf(report, "- Infrastructure CR: **error** — %v\n\n", err)
+			writef(report, "- Infrastructure CR: **error** — %v\n\n", err)
 			issues = append(issues, fmt.Sprintf("failed to get Infrastructure CR: %v", err))
 		}
 		return isTNF, issues
@@ -224,9 +224,9 @@ func checkInfrastructureTopology(ctx context.Context, client dynamic.Interface, 
 		klogutil.FromContext(ctx).V(1).Info("malformed Infrastructure CR field", "field", "status.controlPlaneTopology", "error", err)
 	}
 
-	fmt.Fprintf(report, "- Platform: %s\n", ValueOrNA(platform))
-	fmt.Fprintf(report, "- Infrastructure Topology: %s\n", ValueOrNA(infraTopology))
-	fmt.Fprintf(report, "- Control Plane Topology: %s\n", ValueOrNA(cpTopology))
+	writef(report, "- Platform: %s\n", ValueOrNA(platform))
+	writef(report, "- Infrastructure Topology: %s\n", ValueOrNA(infraTopology))
+	writef(report, "- Control Plane Topology: %s\n", ValueOrNA(cpTopology))
 
 	nodes, err := coreClient.Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -240,8 +240,8 @@ func checkInfrastructureTopology(ctx context.Context, client dynamic.Interface, 
 				cpCount++
 			}
 		}
-		fmt.Fprintf(report, "- Total nodes: %d\n", len(nodes.Items))
-		fmt.Fprintf(report, "- Control-plane nodes: %d\n", cpCount)
+		writef(report, "- Total nodes: %d\n", len(nodes.Items))
+		writef(report, "- Control-plane nodes: %d\n", cpCount)
 
 		isTNF = strings.EqualFold(platform, "BareMetal") && cpCount == 2
 		if isTNF {
@@ -261,7 +261,7 @@ func checkInfrastructureTopology(ctx context.Context, client dynamic.Interface, 
 	return isTNF, issues
 }
 
-func checkClusterOperatorHealth(ctx context.Context, client dynamic.Interface, report *strings.Builder) []string {
+func checkClusterOperatorHealth(ctx context.Context, client dynamic.Interface, report *api.BuilderWithBudget) []string {
 	var issues []string
 	report.WriteString("## Cluster Operator Health\n\n")
 
@@ -277,7 +277,7 @@ func checkClusterOperatorHealth(ctx context.Context, client dynamic.Interface, r
 		if isCRDNotInstalled(err) {
 			report.WriteString("- ClusterOperators: not available (may not be an OpenShift cluster)\n\n")
 		} else {
-			fmt.Fprintf(report, "- ClusterOperators: **error** — %v\n\n", err)
+			writef(report, "- ClusterOperators: **error** — %v\n\n", err)
 			issues = append(issues, fmt.Sprintf("failed to list ClusterOperators: %v", err))
 		}
 		return issues
@@ -323,17 +323,17 @@ func checkClusterOperatorHealth(ctx context.Context, client dynamic.Interface, r
 			}
 		}
 
-		fmt.Fprintf(report, "- %s: Available=%s, Degraded=%s, Progressing=%s\n",
+		writef(report, "- %s: Available=%s, Degraded=%s, Progressing=%s\n",
 			name, available, degraded, progressing)
 		for _, oi := range opIssues {
-			fmt.Fprintf(report, "  - **Issue**: %s\n", oi)
+			writef(report, "  - **Issue**: %s\n", oi)
 			issues = append(issues, fmt.Sprintf("operator %s: %s", name, oi))
 		}
 	}
 
 	for op := range tnfOperators {
 		if !foundOps[op] {
-			fmt.Fprintf(report, "- %s: **not found**\n", op)
+			writef(report, "- %s: **not found**\n", op)
 			issues = append(issues, fmt.Sprintf("operator %s not found", op))
 		}
 	}
@@ -345,7 +345,7 @@ func checkClusterOperatorHealth(ctx context.Context, client dynamic.Interface, r
 // correlateMachinesWithHosts writes a Machine/Node/BMH correlation table and
 // returns a mapping from "namespace/bmhName" to the Node name resolved via
 // Machine.status.nodeRef.name, along with any issues found.
-func correlateMachinesWithHosts(ctx context.Context, client dynamic.Interface, report *strings.Builder) (map[string]string, []string) {
+func correlateMachinesWithHosts(ctx context.Context, client dynamic.Interface, report *api.BuilderWithBudget) (map[string]string, []string) {
 	bmhToNode := make(map[string]string)
 	var issues []string
 	report.WriteString("## Machine/Node/BMH Correlation\n\n")
@@ -356,7 +356,7 @@ func correlateMachinesWithHosts(ctx context.Context, client dynamic.Interface, r
 		if isCRDNotInstalled(err) {
 			report.WriteString("- Machines: not available (Machine API not installed)\n\n")
 		} else {
-			fmt.Fprintf(report, "- Machines: **error** — %v\n\n", err)
+			writef(report, "- Machines: **error** — %v\n\n", err)
 			issues = append(issues, fmt.Sprintf("failed to list Machines: %v", err))
 		}
 		return bmhToNode, issues
@@ -381,7 +381,7 @@ func correlateMachinesWithHosts(ctx context.Context, client dynamic.Interface, r
 		nodeDisplay := ValueOrNA(nodeRef)
 		bmhDisplay := ValueOrNA(bmhRef)
 
-		fmt.Fprintf(report, "| %s | %s | %s | %s |\n",
+		writef(report, "| %s | %s | %s | %s |\n",
 			machineName, nodeDisplay, bmhDisplay, ValueOrNA(phase))
 
 		if nodeRef != "" && bmhRef != "" {
@@ -400,12 +400,12 @@ func correlateMachinesWithHosts(ctx context.Context, client dynamic.Interface, r
 	return bmhToNode, issues
 }
 
-func writeHostSection(ctx context.Context, coreClient corev1.CoreV1Interface, report *strings.Builder, host unstructured.Unstructured, bmhToNode map[string]string) []string {
+func writeHostSection(ctx context.Context, coreClient corev1.CoreV1Interface, report *api.BuilderWithBudget, host unstructured.Unstructured, bmhToNode map[string]string) []string {
 	var issues []string
 	hostName := host.GetName()
 	hostNamespace := host.GetNamespace()
 
-	fmt.Fprintf(report, "## Host: %s/%s\n\n", hostNamespace, hostName)
+	writef(report, "## Host: %s/%s\n\n", hostNamespace, hostName)
 
 	provisioningState, _, _ := unstructured.NestedString(host.Object, "status", "provisioning", "state")
 	operationalStatus, _, _ := unstructured.NestedString(host.Object, "status", "operationalStatus")
@@ -429,33 +429,33 @@ func writeHostSection(ctx context.Context, coreClient corev1.CoreV1Interface, re
 		report.WriteString("- State: **Unmanaged** (not controlled by baremetal-operator)\n")
 		report.WriteString("- BMC/credentials: not applicable for unmanaged hosts\n")
 		if operationalStatus != "" {
-			fmt.Fprintf(report, "- Operational Status: %s\n", operationalStatus)
+			writef(report, "- Operational Status: %s\n", operationalStatus)
 		}
 		if consumerKind != "" {
-			fmt.Fprintf(report, "- Consumer: %s/%s\n", consumerKind, consumerName)
+			writef(report, "- Consumer: %s/%s\n", consumerKind, consumerName)
 		}
 	} else {
-		fmt.Fprintf(report, "- Provisioning State: %s\n", ValueOrNA(provisioningState))
-		fmt.Fprintf(report, "- Operational Status: %s\n", ValueOrNA(operationalStatus))
-		fmt.Fprintf(report, "- Online (desired): %t\n", online)
-		fmt.Fprintf(report, "- Powered On (actual): %t\n", poweredOn)
-		fmt.Fprintf(report, "- BMC Address: %s\n", ValueOrNA(bmcAddress))
-		fmt.Fprintf(report, "- Credentials Secret: %s\n", ValueOrNA(credentialsName))
+		writef(report, "- Provisioning State: %s\n", ValueOrNA(provisioningState))
+		writef(report, "- Operational Status: %s\n", ValueOrNA(operationalStatus))
+		writef(report, "- Online (desired): %t\n", online)
+		writef(report, "- Powered On (actual): %t\n", poweredOn)
+		writef(report, "- BMC Address: %s\n", ValueOrNA(bmcAddress))
+		writef(report, "- Credentials Secret: %s\n", ValueOrNA(credentialsName))
 
 		if goodCredsName != "" {
-			fmt.Fprintf(report, "- Good Credentials: %s (verified by BMO)\n", goodCredsName)
+			writef(report, "- Good Credentials: %s (verified by BMO)\n", goodCredsName)
 		}
 
 		if consumerKind != "" {
-			fmt.Fprintf(report, "- Consumer: %s/%s\n", consumerKind, consumerName)
+			writef(report, "- Consumer: %s/%s\n", consumerKind, consumerName)
 		}
 
 		if manufacturer != "" || productName != "" {
-			fmt.Fprintf(report, "- Hardware: %s %s\n", manufacturer, productName)
+			writef(report, "- Hardware: %s %s\n", manufacturer, productName)
 		}
 
 		if errorMessage != "" {
-			fmt.Fprintf(report, "- **Error**: [%s] %s\n", errorType, errorMessage)
+			writef(report, "- **Error**: [%s] %s\n", errorType, errorMessage)
 			issues = append(issues, fmt.Sprintf("%s/%s: BMH error — [%s] %s", hostNamespace, hostName, errorType, errorMessage))
 		}
 
@@ -470,7 +470,7 @@ func writeHostSection(ctx context.Context, coreClient corev1.CoreV1Interface, re
 				report.WriteString("- Credentials: present and valid\n")
 			} else {
 				for _, ci := range credIssues {
-					fmt.Fprintf(report, "- **Credentials Issue**: %s\n", ci)
+					writef(report, "- **Credentials Issue**: %s\n", ci)
 				}
 			}
 		} else if !isUnmanaged {
@@ -487,7 +487,7 @@ func writeHostSection(ctx context.Context, coreClient corev1.CoreV1Interface, re
 	nodeIssues := checkNodeHealth(ctx, coreClient, nodeName)
 	issues = append(issues, nodeIssues...)
 	for _, ni := range nodeIssues {
-		fmt.Fprintf(report, "- **Node Issue**: %s\n", ni)
+		writef(report, "- **Node Issue**: %s\n", ni)
 	}
 	if len(nodeIssues) == 0 {
 		report.WriteString("- Node: healthy\n")
@@ -497,7 +497,7 @@ func writeHostSection(ctx context.Context, coreClient corev1.CoreV1Interface, re
 	return issues
 }
 
-func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, report *strings.Builder) []string {
+func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, report *api.BuilderWithBudget) []string {
 	var issues []string
 	report.WriteString("## Fencing Remediation\n\n")
 
@@ -508,7 +508,7 @@ func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, 
 		if isCRDNotInstalled(err) {
 			report.WriteString("FenceAgentsRemediationTemplate CRD not installed. Cluster may use traditional pacemaker/STONITH fencing instead.\n\n")
 		} else {
-			fmt.Fprintf(report, "FenceAgentsRemediationTemplates: **error** — %v\n\n", err)
+			writef(report, "FenceAgentsRemediationTemplates: **error** — %v\n\n", err)
 			issues = append(issues, fmt.Sprintf("failed to list FenceAgentsRemediationTemplates: %v", err))
 		}
 	} else if len(templates.Items) == 0 {
@@ -525,16 +525,16 @@ func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, 
 			if ns != "" {
 				location = fmt.Sprintf("%s/%s", ns, name)
 			}
-			fmt.Fprintf(report, "- **%s**: agent=%s", location, ValueOrNA(agent))
+			writef(report, "- **%s**: agent=%s", location, ValueOrNA(agent))
 			if retryCount > 0 {
-				fmt.Fprintf(report, ", retryCount=%d", retryCount)
+				writef(report, ", retryCount=%d", retryCount)
 			}
 			if len(sharedParams) > 0 {
 				var paramKeys []string
 				for k := range sharedParams {
 					paramKeys = append(paramKeys, k)
 				}
-				fmt.Fprintf(report, ", sharedParams={%s}", strings.Join(paramKeys, ", "))
+				writef(report, ", sharedParams={%s}", strings.Join(paramKeys, ", "))
 			}
 			report.WriteString("\n")
 		}
@@ -547,7 +547,7 @@ func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, 
 		if isCRDNotInstalled(err) {
 			report.WriteString("FenceAgentsRemediation CRD not installed.\n\n")
 		} else {
-			fmt.Fprintf(report, "Active Remediations: **error** — %v\n\n", err)
+			writef(report, "Active Remediations: **error** — %v\n\n", err)
 			issues = append(issues, fmt.Sprintf("failed to list FenceAgentsRemediations: %v", err))
 		}
 		return issues
@@ -562,7 +562,7 @@ func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, 
 			agent, _, _ := unstructured.NestedString(rem.Object, "spec", "agent")
 			conditions, _, _ := unstructured.NestedSlice(rem.Object, "status", "conditions")
 
-			fmt.Fprintf(report, "- **%s/%s**: agent=%s\n", remNs, remName, ValueOrNA(agent))
+			writef(report, "- **%s/%s**: agent=%s\n", remNs, remName, ValueOrNA(agent))
 			for _, cond := range conditions {
 				condMap, ok := cond.(map[string]interface{})
 				if !ok {
@@ -571,7 +571,7 @@ func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, 
 				condType, _ := condMap["type"].(string)
 				condStatus, _ := condMap["status"].(string)
 				message, _ := condMap["message"].(string)
-				fmt.Fprintf(report, "  - %s=%s: %s\n", condType, condStatus, message)
+				writef(report, "  - %s=%s: %s\n", condType, condStatus, message)
 			}
 			issues = append(issues, fmt.Sprintf("active fencing remediation in progress: %s/%s", remNs, remName))
 		}
@@ -581,7 +581,7 @@ func checkFenceAgentsRemediation(ctx context.Context, client dynamic.Interface, 
 	return issues
 }
 
-func checkNodeHealthChecks(ctx context.Context, client dynamic.Interface, report *strings.Builder) []string {
+func checkNodeHealthChecks(ctx context.Context, client dynamic.Interface, report *api.BuilderWithBudget) []string {
 	var issues []string
 	report.WriteString("## Node Health Checks\n\n")
 
@@ -591,7 +591,7 @@ func checkNodeHealthChecks(ctx context.Context, client dynamic.Interface, report
 		if isCRDNotInstalled(err) {
 			report.WriteString("NodeHealthCheck CRD not installed. Cluster may use traditional pacemaker-based health monitoring.\n\n")
 		} else {
-			fmt.Fprintf(report, "NodeHealthChecks: **error** — %v\n\n", err)
+			writef(report, "NodeHealthChecks: **error** — %v\n\n", err)
 			issues = append(issues, fmt.Sprintf("failed to list NodeHealthChecks: %v", err))
 		}
 		return issues
@@ -624,10 +624,10 @@ func checkNodeHealthChecks(ctx context.Context, client dynamic.Interface, report
 			selectorStr = "(all nodes)"
 		}
 
-		fmt.Fprintf(report, "- **%s**: selector={%s}\n", nhcName, selectorStr)
-		fmt.Fprintf(report, "  - Phase: %s\n", ValueOrNA(phase))
+		writef(report, "- **%s**: selector={%s}\n", nhcName, selectorStr)
+		writef(report, "  - Phase: %s\n", ValueOrNA(phase))
 		if minHealthy != "" {
-			fmt.Fprintf(report, "  - Min Healthy: %s\n", minHealthy)
+			writef(report, "  - Min Healthy: %s\n", minHealthy)
 		}
 
 		escalating, found, _ := unstructured.NestedSlice(nhc.Object, "spec", "escalatingRemediations")
@@ -648,9 +648,9 @@ func checkNodeHealthChecks(ctx context.Context, client dynamic.Interface, report
 				if ns != "" {
 					location = fmt.Sprintf("%s/%s", ns, name)
 				}
-				fmt.Fprintf(report, "    %d. %s/%s", i+1, kind, location)
+				writef(report, "    %d. %s/%s", i+1, kind, location)
 				if timeout != "" {
-					fmt.Fprintf(report, " (timeout=%s)", timeout)
+					writef(report, " (timeout=%s)", timeout)
 				}
 				report.WriteString("\n")
 			}
@@ -667,7 +667,7 @@ func checkNodeHealthChecks(ctx context.Context, client dynamic.Interface, report
 				ucType, _ := ucMap["type"].(string)
 				ucStatus, _ := ucMap["status"].(string)
 				ucDuration, _ := ucMap["duration"].(string)
-				fmt.Fprintf(report, "    - %s=%s (duration=%s)\n", ucType, ucStatus, ucDuration)
+				writef(report, "    - %s=%s (duration=%s)\n", ucType, ucStatus, ucDuration)
 			}
 		}
 	}
@@ -735,6 +735,12 @@ func checkNodeHealth(ctx context.Context, client corev1.CoreV1Interface, hostNam
 	}
 
 	return issues
+}
+
+// writef writes a formatted string into a budgeted builder. api.BuilderWithBudget
+// is not an io.Writer, so fmt.Fprintf cannot be used directly.
+func writef(b *api.BuilderWithBudget, format string, args ...any) {
+	b.WriteString(fmt.Sprintf(format, args...))
 }
 
 // ValueOrNA returns s if non-empty, otherwise "N/A".

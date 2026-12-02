@@ -1,0 +1,44 @@
+# BareMetalHost fixtures for TNF evals.
+# master-0: provisioned host with a valid credentials secret.
+# master-1: provisioned host whose secret lacks a password key (detectable issue).
+# These are static fixtures — no baremetal-operator reconciles them, which the
+# tnf_check_fencing_config tool tolerates (provisioning state is read as-is).
+apiVersion: metal3.io/v1alpha1
+kind: BareMetalHost
+metadata:
+  name: master-0
+  namespace: openshift-machine-api
+spec:
+  online: true
+  bmc:
+    address: ipmi://192.168.1.10
+    credentialsName: bmc-master-0
+status:
+  operationalStatus: OK
+  poweredOn: true
+  provisioning:
+    state: provisioned
+  hardware:
+    systemVendor:
+      manufacturer: Fixture Vendor
+      productName: Fixture Server
+---
+apiVersion: metal3.io/v1alpha1
+kind: BareMetalHost
+metadata:
+  name: master-1
+  namespace: openshift-machine-api
+spec:
+  online: true
+  bmc:
+    address: ipmi://192.168.1.11
+    credentialsName: bmc-master-1
+status:
+  operationalStatus: OK
+  poweredOn: true
+  provisioning:
+    state: provisioned
+  hardware:
+    systemVendor:
+      manufacturer: Fixture Vendor
+      productName: Fixture Server

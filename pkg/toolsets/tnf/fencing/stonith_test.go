@@ -175,6 +175,78 @@ func (s *STONITHHandlerSuite) TestExtractBracketedList() {
 	s.Nil(none)
 }
 
+func (s *STONITHHandlerSuite) TestRedactCredentials() {
+	raw := ` Resource: fence_master_0 (class=stonith type=fence_ipmilan)
+  Attributes: fence_master_0-instance_attributes
+              ipaddr=192.168.1.10
+              username=admin
+              password=hunter2
+              passwd='s3cr3t'
+              pcmk_host_passwd="quoted-secret"
+              ipmi_username=root
+              authkey=abc123
+              lanplus=1
+              method=onoff`
+
+	redacted := redactCredentials(raw)
+
+	s.Contains(redacted, "ipaddr=192.168.1.10", "non-credential params must stay visible")
+	s.Contains(redacted, "lanplus=1")
+	s.Contains(redacted, "method=onoff")
+	s.NotContains(redacted, "hunter2")
+	s.NotContains(redacted, "s3cr3t")
+	s.NotContains(redacted, "quoted-secret")
+	s.NotContains(redacted, "abc123")
+	s.Contains(redacted, "password=***REDACTED***")
+	s.Contains(redacted, "passwd=***REDACTED***")
+	s.Contains(redacted, "username=***REDACTED***")
+	s.Contains(redacted, "pcmk_host_passwd=***REDACTED***")
+}
+
+func (s *STONITHHandlerSuite) TestRedactCredentialsNoCredentials() {
+	raw := "Online: [ master-0 master-1 ]\nQuorate: Yes\n"
+	s.Equal(raw, redactCredentials(raw))
+}
+
+// TestRedactCredentialsPCSFormats uses output formats taken from the upstream
+// pcs test suite (ClusterLabs/pcs pcs_test) so the patterns match what real
+// pcs versions emit.
+func (s *STONITHHandlerSuite) TestRedactCredentialsPCSFormats() {
+	// Legacy pcs (<= 0.10, RHEL 7/8): plaintext credentials in stonith config.
+	// From pcs_test/tier1/legacy/test_stonith.py "stonith config S".
+	legacy := ` Resource: S (class=stonith type=fence_pcsmock_params)
+  Attributes: S-instance_attributes
+    ip=i
+    login=l
+    password=1234
+  Operations:
+    monitor: S-monitor-interval-60s
+      interval=60s`
+
+	redacted := redactCredentials(legacy)
+	s.Contains(redacted, "ip=i", "non-credential params must stay visible")
+	s.Contains(redacted, "login=***REDACTED***")
+	s.Contains(redacted, "password=***REDACTED***")
+	s.NotContains(redacted, "1234")
+	s.NotContains(redacted, "login=l\n")
+
+	// Modern pcs (0.11+, RHEL 9+): secret values already hidden by pcs itself;
+	// "Secret Attributes:" lists key names only. Redaction must be a no-op here
+	// and must not mangle the block.
+	// From pcs_test/tier1/stonith/test_config.py.
+	modern := ` Resource: S3 (class=stonith type=fence_pcsmock_minimal)
+  Attributes: S3-instance_attributes
+    ip=hostname.host
+    Secret Attributes:
+      password
+      username
+  Operations:
+    monitor: S3-monitor-interval-60s
+      interval=60s`
+
+	s.Equal(modern, redactCredentials(modern))
+}
+
 func TestSTONITHHandler(t *testing.T) {
 	suite.Run(t, new(STONITHHandlerSuite))
 }

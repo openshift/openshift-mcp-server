@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/containers/kubernetes-mcp-server/pkg/klogutil"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -66,7 +67,7 @@ func InitSTONITH() []api.ServerTool {
 				},
 				Annotations: api.ToolAnnotations{
 					Title:           "TNF: Check STONITH Status",
-					ReadOnlyHint:    ptr.To(true),
+					ReadOnlyHint:    ptr.To(false),
 					DestructiveHint: ptr.To(false),
 					IdempotentHint:  ptr.To(true),
 					OpenWorldHint:   ptr.To(false),
@@ -101,7 +102,7 @@ func checkSTONITHStatus(params api.ToolHandlerParams) (*api.ToolCallResult, erro
 
 	report, issues, err := RunSTONITHDiagnostics(params.Context, params.KubernetesClient, params.Config, params.CoreV1(), nodeName, namespace, timeout)
 	if err != nil {
-		return api.NewToolCallResult(report, err), nil
+		return api.NewToolCallResult(api.LimitString(params.Context, report), err), nil
 	}
 
 	var reportBuilder strings.Builder
@@ -117,7 +118,7 @@ func checkSTONITHStatus(params api.ToolHandlerParams) (*api.ToolCallResult, erro
 		}
 	}
 
-	return api.NewToolCallResult(reportBuilder.String(), nil), nil
+	return api.NewToolCallResult(api.LimitString(params.Context, reportBuilder.String()), nil), nil
 }
 
 // RunSTONITHDiagnostics runs pcs diagnostics via a debug pod and returns a
@@ -140,14 +141,14 @@ func RunSTONITHDiagnostics(ctx context.Context, k8sClient api.KubernetesClient, 
 	)
 
 	if execErr != nil {
-		output := stderr
+		output := redactCredentials(stderr)
 		if stdout != "" {
-			output = fmt.Sprintf("Partial output:\n%s\n\nError: %v", stdout, execErr)
+			output = fmt.Sprintf("Partial output:\n%s\n\nError: %v", redactCredentials(stdout), execErr)
 		}
 		return output, nil, execErr
 	}
 
-	report, issues := buildSTONITHReport(nodeName, stdout)
+	report, issues := buildSTONITHReport(nodeName, redactCredentials(stdout))
 
 	if stderr != "" {
 		klogutil.FromContext(ctx).V(1).Info("STONITH diagnostic stderr", "node", nodeName, "stderr", stderr)
@@ -172,6 +173,23 @@ func DetectControlPlaneNode(ctx context.Context, client corev1client.CoreV1Inter
 		}
 	}
 	return "", errors.New("no control-plane nodes found")
+}
+
+// credentialValuePattern matches key=value assignments whose values are
+// credentials (e.g. fence device parameters in `pcs stonith config` output
+// such as password=hunter2, ipmi_username=admin, pcmk_passwd=secret, login=l).
+// Values are masked so BMC credentials never reach the LLM context. Modern pcs
+// (0.11+) already hides secret values ("Secret Attributes:" lists key names
+// only); this covers legacy pcs (<= 0.10, RHEL 7/8) which prints them in
+// plaintext. Formats verified against the upstream pcs test suite
+// (pcs_test/tier1/stonith/test_config.py and tier1/legacy/test_stonith.py).
+var credentialValuePattern = regexp.MustCompile(`(?i)\b([a-z0-9_-]*(?:password|passwd|pass|secret|token|authkey|username|login)[a-z0-9_-]*)\s*=\s*("[^"]*"|'[^']*'|[^\s,]+)`)
+
+// redactCredentials masks credential values in raw pcs/corosync output.
+// Non-credential parameters (e.g. ip=, method=) are left intact because they
+// carry diagnostic value.
+func redactCredentials(raw string) string {
+	return credentialValuePattern.ReplaceAllString(raw, `$1=***REDACTED***`)
 }
 
 func buildSTONITHReport(nodeName, rawOutput string) (string, []string) {

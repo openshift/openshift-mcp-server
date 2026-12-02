@@ -1,11 +1,12 @@
-package tnf
+package tnf_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/tnf"
+	"github.com/stretchr/testify/suite"
 )
 
 type staticResourceRequest struct{}
@@ -14,30 +15,38 @@ func (staticResourceRequest) GetURI() string {
 	return "tnf://domain-knowledge/fencing"
 }
 
-func TestInitMCPResources(t *testing.T) {
-	resources := initMCPResources()
-	require.Len(t, resources, 1)
-
-	r := resources[0]
-	assert.Equal(t, "tnf://domain-knowledge/fencing", r.Resource.URI)
-	assert.Equal(t, "tnf-fencing-domain-knowledge", r.Resource.Name)
-	assert.Equal(t, "text/markdown", r.Resource.MIMEType)
-	assert.NotNil(t, r.Handler)
+type MCPResourcesSuite struct {
+	suite.Suite
+	resources []api.ServerResource
 }
 
-func TestFencingDomainKnowledgeResource(t *testing.T) {
-	resources := initMCPResources()
-	require.Len(t, resources, 1)
+func (s *MCPResourcesSuite) SetupSuite() {
+	s.resources = (&tnf.Toolset{}).GetResources(context.Background(), api.ToolsetContext{})
+	s.Require().Len(s.resources, 1)
+}
 
-	content, err := resources[0].Handler(api.ResourceHandlerParams{Request: staticResourceRequest{}})
-	require.NoError(t, err)
-	require.NotNil(t, content)
-	assert.NotEmpty(t, content.Text)
+func (s *MCPResourcesSuite) TestResourceMetadata() {
+	r := s.resources[0]
+	s.Equal("tnf://domain-knowledge/fencing", r.Resource.URI)
+	s.Equal("tnf-fencing-domain-knowledge", r.Resource.Name)
+	s.Equal("text/markdown", r.Resource.MIMEType)
+	s.NotNil(r.Handler)
+}
 
-	assert.Contains(t, content.Text, "Split-Brain Risk Assessment")
-	assert.Contains(t, content.Text, "STONITH")
-	assert.Contains(t, content.Text, "quorum")
-	assert.Contains(t, content.Text, "fence_ipmilan")
-	assert.Contains(t, content.Text, "Recovery")
-	assert.Contains(t, content.Text, "pcs property set stonith-enabled=true")
+func (s *MCPResourcesSuite) TestFencingDomainKnowledgeContent() {
+	content, err := s.resources[0].Handler(api.ResourceHandlerParams{Request: staticResourceRequest{}})
+	s.Require().NoError(err)
+	s.Require().NotNil(content)
+	s.NotEmpty(content.Text)
+
+	s.Contains(content.Text, "Split-Brain Risk Assessment")
+	s.Contains(content.Text, "STONITH")
+	s.Contains(content.Text, "quorum")
+	s.Contains(content.Text, "fence_ipmilan")
+	s.Contains(content.Text, "Recovery")
+	s.Contains(content.Text, "pcs property set stonith-enabled=true")
+}
+
+func TestMCPResources(t *testing.T) {
+	suite.Run(t, new(MCPResourcesSuite))
 }
