@@ -171,21 +171,36 @@ debug pod. Key things to check:
 
 ---
 
-## TNF Domain Knowledge
+## TNF Domain Knowledge (Condensed)
 
-For detailed domain knowledge about two-node fencing mechanics, split-brain
-risk assessment, and common recovery procedures, read the MCP resource:
+TNF clusters use corosync for cluster communication, pacemaker for resource
+management, and STONITH for fencing: each node has a fence device (IPMI via
+fence_ipmilan or Redfish via fence_redfish) targeting the OTHER node's BMC, so
+a surviving node can power-cycle a failed node and prevent split-brain.
+Two-node quorum is special: normal majority rules cannot work with 2 nodes, so
+corosync uses two_node: 1 and wait_for_all: 1 — after initial startup, the
+surviving node retains quorum provided it successfully fences the other.
 
-  tnf://domain-knowledge/fencing
+### Split-Brain Risk Matrix
 
-Reference this resource to interpret the data collected above and assess
-split-brain risk.
+| Condition | Risk Level | Action Required |
+|-----------|------------|-----------------|
+| STONITH disabled | **CRITICAL** | Re-enable immediately — cluster has no fencing protection |
+| Fence device stopped/failed | **HIGH** | Fencing will fail on demand — check BMC connectivity |
+| BMC credentials missing | **HIGH** | Fence agent cannot authenticate to BMC |
+| BMC address not configured | **HIGH** | Fence agent has no target to fence |
+| One node offline (pacemaker) | **MEDIUM** | Check if fencing occurred — verify other node has quorum |
+| Quorum lost | **HIGH** | Resources may be stopped depending on no-quorum-policy |
+| Both nodes online, healthy | **LOW** | Normal operation |
+
+For detailed recovery procedures for each condition above, read the MCP
+resource: tnf://domain-knowledge/fencing
 
 ---
 
 ## Troubleshooting Analysis
 
-Based on the data collected above (and the domain knowledge resource), analyze:
+Based on the data collected above (and the condensed domain knowledge), analyze:
 
 1. **Is this a TNF cluster?** Check topology — 2-node bare metal with pacemaker
 2. **Are both nodes healthy?** Check node Ready status and pacemaker online list
@@ -193,7 +208,7 @@ Based on the data collected above (and the domain knowledge resource), analyze:
 4. **Are BMC credentials valid?** Secrets exist with username/password keys
 5. **Is the cluster quorate?** Check corosync quorum status
 6. **Any active issues?** Failed resources, active remediations, fencing events
-7. **Split-brain risk level?** Use the risk matrix from the domain knowledge resource
+7. **Split-brain risk level?** Use the split-brain risk matrix above
 
 ---
 
