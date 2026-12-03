@@ -14,7 +14,7 @@ evals/
 ├── core-eval-testing/              # Agent configs and per-suite eval configs (see below)
 ├── results/                        # Committed eval results (baselines)
 └── tasks/                          # Shared task library, grouped by suite (see tasks/README.md)
-    └── <suite>/                    # core, config, helm, kiali, kubevirt, tekton, netobserv, obs
+    └── <suite>/                    # core, core-apps, config, helm, argocd, kiali, kubevirt, tekton, netobserv, obs
         └── <task-name>/
             ├── <task-name>.yaml    # Task definition (prompt, verify, labels). kubevirt/tekton use task.yaml
             ├── setup.sh            # Optional pre-task cluster setup
@@ -24,7 +24,8 @@ evals/
 ```
 
 Tasks are grouped into suites via a `suite: <name>` label. The available suites are
-`core`, `config`, `helm`, `kiali`, `kubevirt`, `tekton`, `netobserv`, and `obs`.
+`core`, `core-apps`, `config`, `helm`, `argocd`, `kiali`, `kubevirt`, `tekton`,
+`netobserv`, `obs`, and `korrel8r`.
 
 A second, orthogonal `readonly: "true"` label marks tasks that are safe to run
 against a server started with `read_only = true`. It cuts across the `suite:` label
@@ -168,6 +169,72 @@ kinds:
 - **`builtin-anthropic`** — `anthropic:claude-sonnet-4-6`
 - **`builtin-google`** — `google:gemini-3.1-pro-preview`
 
+## Model evaluation slots
+
+The table maps requested models to provider model IDs. Each configured directory
+contains an `agent.yaml` and symlinks to the shared suite configs. The agent and
+judge use that directory's model.
+
+Directory names are stable evaluation slots per model family: `latest` and,
+where configured, `previous`. These are maintained selections, not provider
+aliases or automatic discovery of newly released models. Each `agent.yaml`
+keeps an explicit model ID so the configuration for a run remains reviewable.
+
+When advancing a family, move the previous latest model ID and any model-specific
+settings into its `previous/agent.yaml`, then update `latest/agent.yaml`
+and the table below. Directory names and CI job selectors stay unchanged.
+Record the repository revision and resolved model ID with results to preserve
+reproducibility after a slot is updated.
+
+| Requested model ID | AGENT | Explicit provider model ID |
+| --- | --- | --- |
+| `claude-sonnet-4-5-20251001` | `builtin-claude-sonnet-previous` | `anthropic:claude-sonnet-4-5-20250929` |
+| `claude-sonnet-5` | `builtin-claude-sonnet-latest` | `anthropic:claude-sonnet-5` |
+| `gemini-3.1-pro` | Pending GA availability | — |
+| `gemini-3.5-flash` | `builtin-gemini-flash-previous` | `google:gemini-3.5-flash` |
+| `gemini-3.6-flash` | `builtin-gemini-flash-latest` | `google:gemini-3.6-flash` |
+| `gemma-4-31b` | `builtin-gemma-latest` | `openai:gemma-4-31b` (self-hosted vLLM) |
+| `gpt-5.4` | `builtin-gpt-previous` | `openai:gpt-5.4-2026-03-05` |
+| `gpt-5.5` | `builtin-gpt-latest` | `openai:gpt-5.5-2026-04-23` |
+
+The GPT slots use OpenAI's dated snapshots to satisfy the pinning requirement.
+Anthropic documents `claude-sonnet-4-5-20250929` as the Sonnet 4.5 snapshot and
+[lists its Claude API retirement for November 30, 2026](https://platform.claude.com/docs/en/about-claude/model-deprecations).
+Confirm provider access before scheduling it. Google documents only
+[`gemini-3.1-pro-preview`](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-pro)
+for Gemini 3.1 Pro. Add the GA slot when its Vertex model ID is available.
+
+```bash
+# With provider credentials set and the server running with TOOLSETS=core
+make run-evals AGENT=builtin-claude-sonnet-latest SUITE=core
+```
+
+With a credential-free kubeconfig fixture, enable `TOOLSETS=core,config` and set
+`EVAL_LABEL_SELECTOR=""` to run both core and config tasks. `EVAL_TASK_FILTER`
+can narrow runs by task name.
+
+Use the existing provider environment settings: `OPENAI_API_KEY` for OpenAI,
+`ANTHROPIC_API_KEY` for native Anthropic, or `GEMINI_USE_VERTEX=1`,
+`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and Application Default Credentials
+for Vertex. Gemma uses an OpenAI-compatible vLLM endpoint (`OPENAI_BASE_URL` and
+`OPENAI_API_KEY` if required); record its deployed weights revision with the run.
+GPT agents enable `useResponsesApi`; use a mcpchecker version supporting that
+setting. Gemma uses Chat Completions.
+
+mcpchecker writes JSON using the shared eval name, such as
+`mcpchecker-core-e2e-out.json`; its summary records the resolved model ID. Use
+isolated workspaces per model/suite to avoid overwriting another run's output.
+The existing Prow runner in `openshift/release` collects JSON, converts it to
+JUnit, then applies pass-rate thresholds. Configure one job per model evaluation
+slot/suite and ensure those jobs are ingested by Sippy.
+
+Prow jobs must set `EVAL_CONFIG` to the model's suite YAML, for example
+`evals/core-eval-testing/builtin-gpt-latest/eval-core.yaml`. The runner passes
+this path directly to Make. For core jobs on live clusters, keep
+`EVAL_LABEL_SELECTOR=suite=core` and set `TOOLSETS=core` to exclude the
+`configuration_view` tool. Keep the result JSON with the resolved model ID
+and, for self-hosted models, the weights revision.
+
 ## Filtering tasks by suite
 
 The `--label-selector` flag (or the `SUITE` make variable) chooses which tasks run.
@@ -184,6 +251,9 @@ make run-evals SUITE=netobserv AGENT=builtin-openai
 
 # obs tasks (needs Prometheus, Tempo, Loki + port-forwards; see tasks/obs/README.md)
 make run-obs-evals
+
+# korrel8r correlation (deploys, port-forwards and cleans up; see tasks/korrel8r/README.md)
+make run-korrel8r-evals
 ```
 
 If you omit `--label-selector`, the eval config's own `labelSelector` settings in
@@ -239,12 +309,62 @@ toolsets and `READ_ONLY=true`. It can also be selected through the workflow's
 manual suite input or a maintainer's `/run-mcpchecker core-readonly` review.
 Other suites retain their normal read-write server mode.
 
+## MCP Apps suite (`core-apps`)
+
+Requires mcpchecker v0.0.23 or newer. This smoke suite covers two
+representative tools: `namespaces_list` for a table app and `pods_get` for a
+resource-details app. Metrics and broader per-tool coverage can be added later;
+no Metrics API or cluster addon is required for this suite.
+
+The eval configuration currently exists only for `AGENT=builtin-openai` (the
+default). Other agents, such as `AGENT=builtin-anthropic`, fail with a missing
+`eval-core-apps.yaml` until an eval configuration is added for that agent.
+
+Each task creates fixtures with `kubectl`, asks the agent to inspect them through
+MCP tools, and checks its answer for fixture data. `assertions.apps` requires
+each targeted tool to be called and its UI resource to be retrievable as nonempty
+`text/html;profile=mcp-app`. `requirePresent: true` makes missing tools fail
+instead of skipping coverage. The agent declares Apps host support using
+`apps.host: true`. Resource validation does not render HTML or run JavaScript;
+keep using `make browser-test` for rendering, sorting, theming, and resizing.
+
+Start a fresh eval server when switching suites:
+
+```bash
+make stop-server
+make run-server SUITE=core-apps TOOLSETS=core,config
+make run-evals SUITE=core-apps
+make stop-server
+```
+
+`SUITE=core-apps` defaults `READ_ONLY=true` and `APPS_ENABLED=true` for
+`run-server`. Read-only mode limits the agent to inspection; setup and cleanup
+create and delete fixtures separately through `kubectl`. These settings are
+written to its generated eval drop-in and do not change the product defaults.
+Other suites default `APPS_ENABLED=false`;
+`APPS_ENABLED=true|false` can be set explicitly. Apps enablement requires a
+restart: `run-evals` connects to the running server and cannot change it.
+All tasks in the suite share that server. Setup and cleanup use your kubeconfig
+and manage only their labeled `mcp-apps-*` fixture namespaces.
+
+The weekly CI matrix includes this suite. It can also be selected manually or
+through a maintainer review containing `/run-mcpchecker core-apps`.
+It runs separately from `all`, whose server retains Apps-disabled defaults.
+See [the task documentation](tasks/core-apps/readme.md) for coverage details.
+
 ## Versions
 
 `make mcpchecker` installs `mcpchecker@latest`. CI runs the same binary version:
 `.github/workflows/mcpchecker.yaml` calls `mcpchecker-action` (currently pinned at
-`v0.0.18`) with `mcpchecker-version: latest`. If you need to reproduce CI exactly,
+`v0.0.23`) with `mcpchecker-version: latest`. If you need to reproduce CI exactly,
 pin the binary with `make mcpchecker MCPCHECKER_VERSION=<version>`.
+
+The Make target installs only when the binary is absent. To upgrade an existing
+repo-local installation for Apps assertions:
+
+```bash
+GOBIN="$PWD/_output/tools/bin" go install github.com/mcpchecker/mcpchecker/cmd/mcpchecker@v0.0.23
+```
 
 `make claude-agent-acp` likewise installs `@agentclientprotocol/claude-agent-acp@latest`;
 pin it with `make claude-agent-acp CLAUDE_AGENT_ACP_VERSION=<version>` for local
