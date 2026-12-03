@@ -8,6 +8,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/version"
 	"os"
@@ -54,6 +55,7 @@ func resolve(downPath, upPath string) ([]byte, error) {
 
 	downGo, upGo := goVersion(down), goVersion(up)
 	var blocked []string
+	var scriptlet string
 	if downGo != upGo {
 		// go.mod stores "1.22.0"; go/version wants "go1.22.0".
 		if !version.IsValid("go"+downGo) || !version.IsValid("go"+upGo) {
@@ -92,6 +94,7 @@ func resolve(downPath, upPath string) ([]byte, error) {
 				}
 			case -1:
 				blocked = append(blocked, fmt.Sprintf("%s downstream %s upstream %s", path, downVer, upVer))
+				scriptlet += fmt.Sprintf("go mod edit -require %s@%s\n", path, downVer)
 			}
 		case inUp:
 			// Already present on the upstream file, which is the base.
@@ -102,7 +105,11 @@ func resolve(downPath, upPath string) ([]byte, error) {
 		}
 	}
 	if len(blocked) > 0 {
-		return nil, fmt.Errorf("downstream go.mod is newer than upstream for: %s", strings.Join(blocked, "; "))
+		msg := fmt.Sprintf("downstream go.mod is newer than upstream for: %s", strings.Join(blocked, "; "))
+		if scriptlet != "" {
+			msg += "\nYou may be able to resolve this by pushing the result of the following scriptlet upstream:\n\n" + scriptlet + "\ngo mod tidy\n"
+		}
+		return nil, errors.New(msg)
 	}
 	up.Cleanup()
 	return up.Format()
