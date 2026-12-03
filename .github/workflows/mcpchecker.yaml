@@ -16,13 +16,14 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'Which task suite to run (core, core-readonly, helm, kubevirt, kiali, tekton, netobserv, argocd, obs, or all)'
+        description: 'Which task suite to run (core, core-readonly, core-apps, helm, kubevirt, kiali, tekton, netobserv, argocd, obs, or all)'
         required: false
         default: 'core'
         type: choice
         options:
           - core
           - core-readonly
+          - core-apps
           - helm
           - kubevirt
           - kiali
@@ -185,7 +186,7 @@ jobs:
 
               // Parse suite from the review body (trusted — fetched from API).
               const suiteMatch = triggerReview.body.match(
-                /\/run-mcpchecker\s+(core-readonly|core|helm|kubevirt|kiali|tekton|netobserv|argocd|obs|all)/i,
+                /\/run-mcpchecker\s+(core-readonly|core-apps|core|helm|kubevirt|kiali|tekton|netobserv|argocd|obs|all)/i,
               );
               const suite = suiteMatch ? suiteMatch[1].toLowerCase() : '';
 
@@ -263,6 +264,7 @@ jobs:
           {"include":[
             {"suite":"core","eval-config":"evals/core-eval-testing/builtin-openai/eval-core.yaml","toolsets":"core,config"},
             {"suite":"core-readonly","eval-config":"evals/core-eval-testing/builtin-openai/eval-core-readonly.yaml","toolsets":"core,config","read_only":true},
+            {"suite":"core-apps","eval-config":"evals/core-eval-testing/builtin-openai/eval-core-apps.yaml","toolsets":"core,config","read_only":true},
             {"suite":"helm","eval-config":"evals/core-eval-testing/builtin-openai/eval-helm.yaml","toolsets":"core,config,helm"},
             {"suite":"kubevirt","eval-config":"evals/core-eval-testing/builtin-openai/eval-kubevirt.yaml","toolsets":"core,config,kubevirt,tekton"},
             {"suite":"kiali","eval-config":"evals/core-eval-testing/builtin-openai/eval-kiali.yaml","toolsets":"core,config,kiali"},
@@ -275,6 +277,9 @@ jobs:
           ]}
           EOFM
           )
+              ;;
+            core-apps)
+              MATRIX=$(single_matrix core-apps "${EVAL_DIR}/eval-core-apps.yaml" "core,config" true)
               ;;
             core-readonly)
               MATRIX=$(single_matrix core-readonly "${EVAL_DIR}/eval-core-readonly.yaml" "core,config" true)
@@ -342,7 +347,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -406,6 +411,7 @@ jobs:
       - name: Start MCP server
         run: make run-server
         env:
+          SUITE: ${{ matrix.suite }}
           TOOLSETS: ${{ matrix.toolsets }}
           READ_ONLY: ${{ matrix.read_only || false }}
           MCP_CONFIG_DIR: ${{ matrix.mcp-config-dir || 'dev/config/mcp-configs' }}
@@ -413,7 +419,7 @@ jobs:
 
       - name: Run mcpchecker evaluation
         id: mcpchecker
-        uses: mcpchecker/mcpchecker/.github/actions/mcpchecker-action@5c8147f67729a4547c01d5e49bee0d6c7023e929 # v0.0.22
+        uses: mcpchecker/mcpchecker/.github/actions/mcpchecker-action@3fb7133d6c70a222c9f0d86b58910e2ac2676b64 # v0.0.23
         with:
           eval-config: ${{ matrix.eval-config }}
           mcpchecker-version: 'latest'
@@ -498,7 +504,7 @@ jobs:
       - name: Run mcpchecker diff
         id: mcpchecker-diff
         if: needs.check-trigger.outputs.is-pr == 'true' && steps.diff-check.outputs.has-diff == 'true'
-        uses: mcpchecker/mcpchecker/.github/actions/mcpchecker-diff-action@5c8147f67729a4547c01d5e49bee0d6c7023e929 # v0.0.22
+        uses: mcpchecker/mcpchecker/.github/actions/mcpchecker-diff-action@3fb7133d6c70a222c9f0d86b58910e2ac2676b64 # v0.0.23
         with:
           base-results: /tmp/baseline-results.json
           current-results: ${{ steps.diff-check.outputs.results-file }}

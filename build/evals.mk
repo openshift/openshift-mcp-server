@@ -33,10 +33,14 @@ SUITE ?= core
 MODEL ?=
 
 # When true, run-server starts the MCP server with read_only = true so only
-# tools annotated readOnlyHint=true are exposed. Defaults to true for the
-# core-readonly suite (see evals/README.md), whose tasks assume write tools are
-# unavailable; false otherwise.
-READ_ONLY ?= $(if $(filter core-readonly,$(SUITE)),true,false)
+# tools annotated readOnlyHint=true are exposed. core-readonly tasks assume
+# write tools are unavailable; core-apps uses read-only mode to limit the
+# agent to inspection. Defaults to false for other suites (see evals/README.md).
+READ_ONLY ?= $(if $(filter core-readonly core-apps,$(SUITE)),true,false)
+
+# Apps are enabled only for the dedicated suite unless explicitly overridden.
+# This is a startup setting: restart run-server when switching suites.
+APPS_ENABLED ?= $(if $(filter core-apps,$(SUITE)),true,false)
 
 # Prefer a per-suite eval config when one exists, then try the core-eval-testing
 # suite config (what CI uses).
@@ -46,6 +50,8 @@ EVAL_CONFIG ?= $(or $(wildcard evals/tasks/$(SUITE)/$(AGENT)/eval.yaml),evals/co
 EVAL_LABEL_SELECTOR ?= $(if $(filter core-readonly,$(SUITE)),readonly=true,suite=$(SUITE))
 EVAL_TASK_FILTER ?=
 EVAL_VERBOSE ?= false
+# Glob or path(s) to result files checked by check-evals (defaults to local run output).
+EVAL_RESULTS ?= mcpchecker-*-out.json
 
 # Download and install jq static binary if not already installed
 .PHONY: jq
@@ -99,6 +105,22 @@ run-evals: mcpchecker jq $(if $(filter acp-anthropic,$(AGENT)),claude-agent-acp)
 		$(if $(filter true,$(EVAL_VERBOSE)),--verbose,) \
 		--output json
 
+.PHONY: check-evals
+check-evals: jq ## Check task results AND tool-use assertions in mcpchecker output (EVAL_RESULTS overrides files)
+	@found=false; failed=false; \
+	for file in $(EVAL_RESULTS); do \
+		[ -f "$$file" ] || continue; \
+		found=true; \
+		if $(JQ) -e '.results | type == "array" and length > 0 and all(.[]; .taskPassed == true and .allAssertionsPassed == true)' "$$file" >/dev/null; then \
+			echo "PASS $$file"; \
+		else \
+			failed=true; echo "FAIL $$file"; \
+			$(JQ) -r '.results[]? | select(.taskPassed != true or .allAssertionsPassed != true) | "  \(.taskName // "<unnamed>"): taskPassed=\(.taskPassed), allAssertionsPassed=\(.allAssertionsPassed)", (if .taskPassed != true then "    \(.taskError // .taskJudgeReason // "task did not pass")" else empty end), (.assertionResults // {} | to_entries[] | select(.value.passed != true) | "    \(.key): \(.value.reason // "failed")")' "$$file" || true; \
+		fi; \
+	done; \
+	if [ "$$found" = false ]; then echo "No mcpchecker result files found: $(EVAL_RESULTS)" >&2; exit 1; fi; \
+	[ "$$failed" = false ]
+
 .PHONY: diff-evals
 diff-evals: mcpchecker ## Diff latest mcpchecker results against baseline
 	@AGENT_NAME=$$(echo "$(EVAL_CONFIG)" | sed 's|evals/||; s|/eval\.yaml||'); \
@@ -117,9 +139,10 @@ diff-evals: mcpchecker ## Diff latest mcpchecker results against baseline
 	$(MCPCHECKER) diff --base "$$BASELINE" --current "$$RESULTS_FILE" --output markdown
 
 .PHONY: run-server
-run-server: build ## Start MCP server in background and wait for health check (knobs: TOOLSETS, READ_ONLY, SUITE)
+run-server: build ## Start MCP server in background and wait for health check (knobs: TOOLSETS, READ_ONLY, APPS_ENABLED, SUITE)
 	@case "$(READ_ONLY)" in true|false) ;; *) echo "ERROR: READ_ONLY must be true or false, got '$(READ_ONLY)'"; exit 1;; esac
-	@echo "Starting MCP server on port $(MCP_PORT) (read_only = $(READ_ONLY))..."
+	@case "$(APPS_ENABLED)" in true|false) ;; *) echo "ERROR: APPS_ENABLED must be true or false, got '$(APPS_ENABLED)'"; exit 1;; esac
+	@echo "Starting MCP server on port $(MCP_PORT) (read_only = $(READ_ONLY), apps_enabled = $(APPS_ENABLED))..."
 	@mkdir -p _output
 	@printf 'port = "%s"\n' "$(MCP_PORT)" > _output/eval-server.toml
 	@if [ -n "$(MCP_EVAL_KUBECONFIG)" ]; then \
@@ -130,7 +153,7 @@ run-server: build ## Start MCP server in background and wait for health check (k
 	@# dir and add the eval knobs as the last file so they always take precedence.
 	@rm -rf $(MCP_EVAL_CONFIG_DIR) && mkdir -p $(MCP_EVAL_CONFIG_DIR)
 	@if ls $(MCP_CONFIG_DIR)/*.toml > /dev/null 2>&1; then cp $(MCP_CONFIG_DIR)/*.toml $(MCP_EVAL_CONFIG_DIR)/; fi
-	@printf 'read_only = %s\n' "$(READ_ONLY)" > $(MCP_EVAL_CONFIG_DIR)/zz-eval-overrides.toml
+	@printf 'read_only = %s\napps_enabled = %s\n' "$(READ_ONLY)" "$(APPS_ENABLED)" > $(MCP_EVAL_CONFIG_DIR)/zz-eval-overrides.toml
 	@if [ -n "$(TOOLSETS)" ]; then \
 		printf 'toolsets = [%s]\n' "$$(printf '%s' "$(TOOLSETS)" | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^/"/; s/,/", "/g; s/$$/"/')" >> $(MCP_EVAL_CONFIG_DIR)/zz-eval-overrides.toml; \
 	fi
