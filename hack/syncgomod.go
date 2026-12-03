@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"go/version"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -24,12 +25,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: syncgomod down.mod up.mod out.mod")
 		os.Exit(2)
 	}
-	out, err := resolve(os.Args[1], os.Args[2])
+	ok := true
+	sanitizedArgs := make([]string, 3)
+	for i, f := range os.Args[1:] {
+		if !filepath.IsLocal(f) {
+			fmt.Fprintf(os.Stderr, "Parameters must be local/relative files; rejecting %s\n", f)
+			ok = false
+		}
+		sanitizedArgs[i] = filepath.Clean(f)
+	}
+	if !ok {
+		os.Exit(2)
+	}
+	out, err := resolve(sanitizedArgs[0], sanitizedArgs[1])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile(os.Args[3], out, 0o644); err != nil {
+	if err := os.WriteFile(sanitizedArgs[2], out, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

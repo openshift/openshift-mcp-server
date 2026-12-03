@@ -162,7 +162,11 @@ write_gomod() {
 }
 
 run_syncgomod() {
-	go -C "$TEST_ROOT/.." run -mod=readonly ./hack/syncgomod.go "$gomod_case_dir/down" "$gomod_case_dir/up" "$gomod_case_dir/out" 2>"$gomod_case_dir/err"
+	local exe="$gomod_case_dir/syncgomod"
+	if ! [[ -x "$exe" ]]; then
+		go -C "$TEST_ROOT/.." build -mod=readonly -o "$exe" ./hack/syncgomod.go || return
+	fi
+	( cd "$gomod_case_dir" && ./syncgomod down up out 2>err )
 }
 
 write_gomod "$gomod_case_dir/down" 1.22.0 "example.com/common v1.2.0" "example.com/down-only v1.0.0"
@@ -246,11 +250,13 @@ if command -v go >/dev/null 2>&1; then
 	cat > "$repo/Makefile" <<EOF
 .PHONY: reconcile-go-mod
 reconcile-go-mod:
+	set -eu; \\
 	dir=\$\$(mktemp -d); \\
 	trap 'rm -rf "\$\$dir"' EXIT; \\
 	git show :2:go.mod > "\$\$dir/down"; \\
 	git show :3:go.mod > "\$\$dir/up"; \\
-	go -C '${TEST_ROOT}/..' run -mod=readonly ./hack/syncgomod.go "\$\$dir/down" "\$\$dir/up" "\$\$dir/out"; \\
+	go -C '${TEST_ROOT}/..' build -mod=readonly -o "\$\$dir/syncgomod" ./hack/syncgomod.go; \\
+	( cd "\$\$dir" && ./syncgomod down up out ); \\
 	cp "\$\$dir/out" go.mod
 EOF
 	WORKTREE=$repo
