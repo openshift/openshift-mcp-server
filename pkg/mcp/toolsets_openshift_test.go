@@ -10,6 +10,7 @@ import (
 	clusterDiagnosticsToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/cluster-diagnostics"
 	cniDiagnosticsToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/cni-diagnostics"
 	mgToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/mustgather"
+	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/netedge"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/ovnkubernetes"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -35,6 +36,7 @@ func (s *ToolsetsSuite) TestDownstreamToolsetsTools() {
 		&ovnkubernetes.Toolset{},
 		&clusterDiagnosticsToolset.Toolset{},
 		&cniDiagnosticsToolset.Toolset{},
+		&netedge.Toolset{},
 	}
 	for _, testCase := range testCases {
 		s.Run("Toolset "+testCase.GetName(), func() {
