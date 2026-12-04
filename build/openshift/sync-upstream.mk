@@ -27,7 +27,8 @@ reconcile-go-mod: ## Resolve a conflicted go.mod from both index stages
 	git show :2:go.mod > "$$dir/down"; \
 	git show :3:go.mod > "$$dir/up"; \
 	git show HEAD:go.mod > "$$dir/build.mod"; \
-	go run -mod=mod -modfile="$$dir/build.mod" ./hack/syncgomod.go "$$dir/down" "$$dir/up" "$$dir/out"; \
+	go build -mod=mod -modfile="$$dir/build.mod" -o "$$dir/syncgomod" ./hack/syncgomod.go; \
+	( cd "$$dir" && ./syncgomod down up out ); \
 	cp "$$dir/out" go.mod
 
 .PHONY: sync-upstream-check
