@@ -1,0 +1,17 @@
+kind: Task
+apiVersion: mcpchecker/v1alpha2
+metadata:
+  labels:
+    suite: tnf
+  name: check-stonith-status
+  difficulty: medium
+spec:
+  assertions:
+    toolsUsed:
+      - server: kubernetes
+        toolPattern: "tnf_check_stonith_status"
+  prompt:
+    inline: Check the pacemaker and STONITH status on this cluster. Report which STONITH devices are configured, whether they are started, and the current quorum status.
+  verify:
+    - llmJudge:
+        contains: "STONITH"
