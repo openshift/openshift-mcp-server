@@ -207,6 +207,31 @@ func viewClusterRoleBindingValues() map[string]any {
 	}
 }
 
+// netObservRealRBACValues grants the real NetObserv test its plugin and Thanos
+// metrics permissions in addition to core Kubernetes view permissions.
+func netObservRealRBACValues() map[string]any {
+	return mergeValues(viewClusterRoleBindingValues(), map[string]any{
+		"rbac": map[string]any{
+			"extraClusterRoleBindings": []map[string]any{
+				{
+					"name": "netobserv-metrics-reader",
+					"roleRef": map[string]any{
+						"name":     "netobserv-metrics-reader",
+						"external": true,
+					},
+				},
+				{
+					"name": "cluster-monitoring-view",
+					"roleRef": map[string]any{
+						"name":     "cluster-monitoring-view",
+						"external": true,
+					},
+				},
+			},
+		},
+	})
+}
+
 func createTestNamespace(ctx context.Context, t *testing.T, clientset kubernetes.Interface, prefix string) string {
 	t.Helper()
 	ns, err := clientset.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
