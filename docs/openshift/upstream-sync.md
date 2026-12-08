@@ -67,7 +67,7 @@ PR lookup is limited to the downstream repository's own sync branch targeting `m
 
 Every conflicted path must match a `GENERATED` or `RECONCILE` rule in `hack/upstream-sync.rules`. Entries use `KIND|<regex>`, with Bash extended regular expressions anchored by `^` and `$`. The regex may contain `|`. Rules match the complete repository-relative path; absolute paths and parent traversal are rejected. The file is parsed once as data, never executed. Invalid or unanchored rules stop the sync.
 
-For example, `GENERATED|^vendor/.*$` includes nested vendor files, while `GENERATED|^pkg/mcp/testdata/[^/]*\.json$` matches JSON files directly in that directory. Escape literal dots with `\.`.
+For example, `GENERATED|^docs/.*\.md$` includes nested docs files, while `GENERATED|^pkg/mcp/testdata/[^/]*\.json$` matches JSON files directly in that directory. Escape literal dots with `\.`.
 
 Rule kinds are tags with distinct semantics, and callers compose them:
 
@@ -75,11 +75,11 @@ Rule kinds are tags with distinct semantics, and callers compose them:
 - `STAGE` marks additional paths the sync may stage when the generators rewrite them. A conflict in a `STAGE`-only path stops the sync.
 - `RECONCILE` marks hand-maintained files. The make target is the text after the last `|` (`KIND|<regex>|<make-target>`), so the regex may contain `|`. Before the generators run, and while the merge is still unmerged, the sync runs that target in the worktree. The target decides what it reads and writes. The sync then stages the conflicted paths. A target failure stops the sync.
 
-The staging set is `GENERATED` plus `STAGE` plus `RECONCILE`: after the generators run, the script stages exactly the conflicted, changed, and new untracked paths matching any of those kinds. Generator changes outside those rules are left unstaged and stop publishing. The current `GENERATED` rules cover `go.sum`, vendor files, snapshot JSON files, `README.md`, and `docs/configuration.md`; `RECONCILE` covers `go.mod`. Conflicts in other paths stop the sync, and the failure note lists them.
+The staging set is `GENERATED` plus `STAGE` plus `RECONCILE`: after the generators run, the script stages exactly the conflicted, changed, and new untracked paths matching any of those kinds. Generator changes outside those rules are left unstaged and stop publishing. The current `GENERATED` rules cover `go.sum`, snapshot JSON files, `README.md`, and `docs/configuration.md`; `RECONCILE` covers `go.mod`. Conflicts in other paths stop the sync, and the failure note lists them.
 
 A conflicted `go.mod` is `RECONCILE|^go\.mod$|reconcile-go-mod`. `make reconcile-go-mod` reads the downstream and upstream index stages and writes the resolved file: shared modules and the go directive move to the upstream version when that version is newer, a newer downstream version stops the sync, upstream-only requirements stay at the upstream version, and downstream-only requirements are added. Generation then continues, and `go mod tidy` may rewrite `go.mod` again.
 
-`make downstream-autogenerate-content` runs module tidy/vendor, documentation generation, and snapshot generation. Add regeneration steps to that target. It does not stage or commit files; the sync script does that in the temporary worktree.
+`make downstream-autogenerate-content` runs module tidy, documentation generation, and snapshot generation. Add regeneration steps to that target. It does not stage or commit files; the sync script does that in the temporary worktree.
 
 For `GENERATED` conflicts, generators run before the files are staged. The script rejects remaining conflict markers or unmerged index entries. README and configuration generators replace only their marked sections, so handwritten conflicts outside those sections remain unresolved. A `GENERATED` match permits regeneration; it does not guarantee resolution.
 
@@ -88,7 +88,7 @@ For `GENERATED` conflicts, generators run before the files are staged. The scrip
 `make check-upstream-sync-rules` parses the rules file and verifies the fixture expectations in `hack/upstream-sync.rules.fixtures`. A GitHub workflow runs it on pull requests that change the rules machinery, so a bad rule fails its own pull request instead of a scheduled sync weeks later. To see which rules cover particular paths:
 
 ```sh
-bash hack/sync-upstream.sh explain vendor/modules.txt go.mod
+bash hack/sync-upstream.sh explain go.sum go.mod
 ```
 
 `bash hack/sync-upstream.sh validate` parses and checks the rules file and reports the rule count per kind.
