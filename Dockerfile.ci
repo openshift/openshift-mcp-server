@@ -1,4 +1,4 @@
-ARG BUILDER_IMAGE=registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.26-openshift-5.0
+ARG BUILDER_IMAGE=registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.27-openshift-5.2
 ARG BASE_IMAGE=registry.ci.openshift.org/ocp/5.0:base-rhel9
 
 # Build the manager binary

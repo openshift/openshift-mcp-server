@@ -50,16 +50,26 @@ Run the builder image with the expected Go version tag. Use `--pull=always` to
 ensure you are testing the latest image and not a stale local cache:
 
 ```bash
-podman run --pull=always registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.26-openshift-5.0 go version
+podman run --pull=always registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.27-openshift-5.2 go version
 ```
 
-Replace the tag (`rhel-9-golang-1.26-openshift-5.0`) with the version matching
+**NOTE:** You can try to guess how the tag is spelled (what rhel
+version? what openshift version? did they change the format??) or use
+something like the following to discover it:
+
+```
+$ podman search --list-tags registry.ci.openshift.org/ocp/builder --limit 100000000 | grep -F 1.27
+registry.ci.openshift.org/ocp/builder  rhel-10-golang-1.27-openshift-5.2
+registry.ci.openshift.org/ocp/builder  rhel-9-golang-1.27-openshift-5.2
+```
+
+Replace the tag (`rhel-9-golang-1.27-openshift-5.2`) with the version matching
 the new `go` directive in the PR.
 
 The output should confirm the expected Go version, for example:
 
 ```
-go version go1.26.0 linux/amd64
+go version go1.27.4 linux/amd64
 ```
 
 ### 5. Update the CI builder image tag
@@ -71,12 +81,27 @@ If the Go version bump requires a new builder image, update the tag in
 build_root_image:
   name: builder
   namespace: ocp
-  tag: rhel-9-golang-1.26-openshift-5.0
+  tag: rhel-9-golang-1.27-openshift-5.2
 ```
 
 Change the `tag` value to match the verified image tag from the previous step.
 
-### 6. Apply the label
+...and the same in `Dockerfile.ci`:
+
+```
+ARG BUILDER_IMAGE=registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.27-openshift-5.2
+```
+
+### 6. Update the release builder tag
+
+Repeat the above steps for `Dockerfile.ocp` in the downstream repository
+root:
+
+```
+ARG BUILDER_IMAGE=registry.redhat.io/ubi9/go-toolset:1.27
+```
+
+### 7. Apply the label
 
 Once verified, add the `downstream-go-verified` label to the upstream PR. The
 Go Version Check workflow will re-evaluate and pass.
