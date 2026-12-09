@@ -101,7 +101,14 @@ root:
 ARG BUILDER_IMAGE=registry.redhat.io/ubi9/go-toolset:1.27
 ```
 
-### 7. Apply the label
+### 7. Update the image in the upstream sync job
+
+If you made changes in step 5, make the same change to the
+[image](https://github.com/openshift/release/blob/4092745498a40d8b485086040261b3f9f39d89fa/ci-operator/jobs/infra-periodics.yaml#L3773)
+in the `periodic-openshift-mcp-server-upstream-pr-sync` job in the
+release repository.
+
+### 8. Apply the label
 
 Once verified, add the `downstream-go-verified` label to the upstream PR. The
 Go Version Check workflow will re-evaluate and pass.
