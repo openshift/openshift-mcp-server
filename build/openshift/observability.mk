@@ -18,6 +18,11 @@ test-observability-e2e-metrics: ## Metrics + route discovery only (platform moni
 	$(call observability_e2e_with_token,go test -tags observability_e2e -count=1 -timeout=10m -v \
 		-run 'TestMetricsE2E|TestRouteDiscovery' ./pkg/observability/tests/)
 
+# OpenShift-specific observability e2e: in-process server (pkg/observability/tests,
+# build tag observability_e2e). Covers OpenShift Route discovery, in-process auth
+# and the multitenant Tempo stacks. Tool-call coverage of the four obs toolsets
+# overlaps the shared upstream TestObs* suites (see e2e-ci-test-obs in
+# build/openshift/e2e.mk).
 .PHONY: test-observability-e2e
 test-observability-e2e: ## Full observability e2e (routes, metrics, tempo/loki/otelcol)
 	$(call observability_e2e_with_token,go test -tags observability_e2e -count=1 -timeout=30m -v ./pkg/observability/tests/)
