@@ -353,7 +353,7 @@ spec:
         - name: name
           value: roxctl-scan
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-roxctl-scan:0.2.1@sha256:2ab50b3af7962414238de8420063ad6d442b8933764c69621b62e6145d1c3b1a
+          value: quay.io/konflux-ci/tekton-catalog/task-roxctl-scan:0.2.1@sha256:6b900b7e61ee6b0ec95a172a839ec43c4937c00d02dc3e7799257ede7808df4b
         - name: kind
           value: task
         resolver: bundles
