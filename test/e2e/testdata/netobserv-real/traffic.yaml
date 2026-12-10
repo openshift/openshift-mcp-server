@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netobserv-traffic-server
+  namespace: e2e-netobserv-real
+  labels:
+    app: netobserv-traffic-server
+spec:
+  containers:
+    - name: httpd
+      image: registry.access.redhat.com/ubi9/httpd-24:latest
+      ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+      readinessProbe:
+        tcpSocket:
+          port: http
+        periodSeconds: 2
+        failureThreshold: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: netobserv-traffic-server
+  namespace: e2e-netobserv-real
+spec:
+  clusterIP: None
+  selector:
+    app: netobserv-traffic-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netobserv-traffic-client
+  namespace: e2e-netobserv-real
+  labels:
+    app: netobserv-traffic-client
+spec:
+  containers:
+    - name: traffic-generator
+      image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          while true; do
+            curl --silent --show-error --fail --max-time 5 http://netobserv-traffic-server:8080/ >/dev/null || true
+            sleep 1
+          done
