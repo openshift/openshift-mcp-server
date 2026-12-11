@@ -581,7 +581,7 @@ In case multi-cluster support is enabled (default) and you have access to multip
 <summary>helm</summary>
 
 - **helm_install** - Install (deploy) a Helm chart to create a release in the current or provided namespace
-  - `chart` (`string`) **(required)** - Chart reference to install (for example: stable/grafana, oci://ghcr.io/nginxinc/charts/nginx-ingress)
+  - `chart` (`string`) **(required)** - Chart reference to install (for example: stable/grafana, oci://ghcr.io/nginx/charts/nginx-ingress)
   - `name` (`string`) - Name of the Helm release (Optional, random name if not provided)
   - `namespace` (`string`) - Namespace to install the Helm chart in (Optional, current namespace if not provided)
   - `values` (`object`) - Values to pass to the Helm chart (Optional)
@@ -1364,7 +1364,7 @@ Explain which silence will be removed and wait for the user to agree. This calls
   - `component_type` (`string`) **(required)** - Component type: receiver, processor, exporter, extension, connector
   - `version` (`string`) - Collector version (e.g., 'v0.100.0'). Defaults to latest available.
 
-- **otelcol_validate_config** - Validate an OpenTelemetry Collector component configuration against its JSON schema.
+- **otelcol_validate_config** - Validate an OpenTelemetry Collector component configuration against its JSON schema. Validation does not execute OTTL: statements and conditions in a valid transform or filter configuration can still fail or misbehave at run time.
   - `component_name` (`string`) **(required)** - Component name from otelcol_list_components (e.g., 'otlp', 'batch', 'debug')
   - `component_type` (`string`) **(required)** - Component type: receiver, processor, exporter, extension, connector
   - `config` (`string`) **(required)** - Configuration to validate as YAML or JSON string
