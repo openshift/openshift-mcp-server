@@ -679,6 +679,7 @@ Best-effort guardrail. It does not change the cluster permissions of the identit
 | ossm                           | Most common tools for managing OSSM, check the [OSSM documentation](https://github.com/openshift/openshift-mcp-server/blob/main/docs/ossm.md) for more details.                                                                                                                                                                                                     |         |
 | ovn-kubernetes                 | OVN-Kubernetes CNI network troubleshooting tools                                                                                                                                                                                                                                                                                                                    |         |
 | tekton                         | Tekton pipeline management tools for Pipelines, PipelineRuns, Tasks, TaskRuns, and troubleshooting.                                                                                                                                                                                                                                                                 |         |
+| tnf                            | Two-Node Fencing (TNF) cluster diagnostics                                                                                                                                                                                                                                                                                                                          |         |
 
 <!-- AVAILABLE-TOOLSETS-END -->
 
@@ -694,6 +695,15 @@ See [Tool requirements](tool-requirements.md) for availability prerequisites.
 **Available Resources:**
 
 <!-- AVAILABLE-TOOLSETS-RESOURCES-START -->
+
+<details>
+
+<summary>tnf</summary>
+
+- **tnf-fencing-domain-knowledge** - TNF two-node fencing domain knowledge: quorum rules, split-brain risk matrix, and recovery procedures
+  - URI: `tnf://domain-knowledge/fencing`
+  - MIME Type: `text/markdown`
+</details>
 
 
 <!-- AVAILABLE-TOOLSETS-RESOURCES-END -->
