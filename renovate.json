@@ -15,6 +15,12 @@
   "ignorePaths": ["Dockerfile", "/npm/**", "/docs/**", "/python/**"],
   "packageRules": [
     {
+      "description": "Group PatternFly monorepo packages into a single PR",
+      "groupName": "PatternFly",
+      "matchPackagePrefixes": ["@patternfly/"],
+      "matchManagers": ["npm"]
+    },
+    {
       "matchCategories": ["python"],
       "enabled": false
     },
