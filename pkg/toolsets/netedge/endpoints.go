@@ -1,9 +1,13 @@
 package netedge
 
 import (
+	"errors"
 	"fmt"
+	"math"
 
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
+	"github.com/containers/kubernetes-mcp-server/pkg/config"
+	mg "github.com/containers/kubernetes-mcp-server/pkg/ocp/mustgather"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/core"
 	"github.com/google/jsonschema-go/jsonschema"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -13,25 +17,33 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func initEndpoints() []api.ServerTool {
-	return []api.ServerTool{
+func initEndpoints(cfg *config.Config) []api.ServerTool {
+	properties := core.PageProperties(map[string]*jsonschema.Schema{
+		"namespace": {Type: "string", Description: "Service namespace"},
+		"service":   {Type: "string", Description: "Service name"},
+	})
+	description := "Return EndpointSlice objects for a Service to verify backend pod availability."
+	if offlineEnabled(cfg) {
+		description += " Use limit and continue to page through live results."
+		// Copy the shared schemas before adding archive-specific descriptions.
+		limit := *properties["limit"]
+		limit.Description = "Maximum number of EndpointSlices to return. Omit or set to 0 to request all matches. With archive_id, this caps a single response."
+		properties["limit"] = &limit
+		continuation := *properties["continue"]
+		continuation.Description += " Only supported for live cluster calls."
+		properties["continue"] = &continuation
+	} else {
+		description += core.ListPageSentence
+	}
+	return withOfflineSupport([]api.ServerTool{
 		{
 			Tool: api.Tool{
 				Name:        "get_service_endpoints",
-				Description: "Return EndpointSlice objects for a Service to verify backend pod availability." + core.ListPageSentence,
+				Description: description,
 				InputSchema: &jsonschema.Schema{
-					Type: "object",
-					Properties: core.PageProperties(map[string]*jsonschema.Schema{
-						"namespace": {
-							Type:        "string",
-							Description: "Service namespace",
-						},
-						"service": {
-							Type:        "string",
-							Description: "Service name",
-						},
-					}),
-					Required: []string{"namespace", "service"},
+					Type:       "object",
+					Properties: properties,
+					Required:   []string{"namespace", "service"},
 				},
 				Annotations: api.ToolAnnotations{
 					Title:           "Get Service Endpoints",
@@ -50,7 +62,7 @@ func initEndpoints() []api.ServerTool {
 			}),
 			Handler: getServiceEndpoints,
 		},
-	}
+	}, cfg)
 }
 
 func getServiceEndpoints(params api.ToolHandlerParams) (*api.ToolCallResult, error) {
@@ -70,24 +82,48 @@ func getServiceEndpoints(params api.ToolHandlerParams) (*api.ToolCallResult, err
 	}
 
 	// EndpointSlices are linked to a service via the "kubernetes.io/service-name" label
-	labelSelector := "kubernetes.io/service-name=" + serviceName
-	opts := metav1.ListOptions{LabelSelector: labelSelector}
+	opts := metav1.ListOptions{LabelSelector: "kubernetes.io/service-name=" + serviceName}
 	if err := core.ApplyListPage(api.WrapParams(params), &opts); err != nil {
 		return api.NewToolCallResult("", fmt.Errorf("failed to list EndpointSlices for service %s/%s: %w", namespace, serviceName, err)), nil
 	}
 
-	list, err := params.DynamicClient().Resource(gvr).Namespace(namespace).List(params.Context, opts)
+	p, offline, err := selectedArchive(params)
 	if err != nil {
-		return api.NewToolCallResult("", fmt.Errorf("failed to list EndpointSlices for service %s/%s: %w", namespace, serviceName, core.ListErr(err))), nil
+		return api.NewToolCallResult("", err), nil
+	}
+	var list *unstructured.UnstructuredList
+	if offline {
+		if opts.Continue != "" {
+			return api.NewToolCallResult("", errors.New("continue is only supported for live cluster calls. Omit it when using archive_id")), nil
+		}
+		gvk := schema.GroupVersionKind{Group: "discovery.k8s.io", Version: "v1", Kind: "EndpointSlice"}
+		list, err = p.ListResources(params.Context, gvk, namespace, mg.ListOptions{
+			LabelSelector: opts.LabelSelector,
+			Limit:         int(min(opts.Limit, math.MaxInt)),
+		})
+		if err != nil {
+			return api.NewToolCallResult("", fmt.Errorf("failed to list EndpointSlices for service %s/%s from must-gather: %w", namespace, serviceName, err)), nil
+		}
+	} else {
+		list, err = params.DynamicClient().Resource(gvr).Namespace(namespace).List(params.Context, opts)
+		if err != nil {
+			return api.NewToolCallResult("", fmt.Errorf("failed to list EndpointSlices for service %s/%s: %w", namespace, serviceName, core.ListErr(err))), nil
+		}
 	}
 
-	if len(list.Items) == 0 {
+	items := list.Items
+	truncated := offline && mg.ListTruncated(list)
+	if len(items) == 0 {
+		if truncated {
+			message := api.LimitString(params.Context, "no EndpointSlices fit within the must-gather result limit")
+			return api.NewToolCallResult("", errors.New(message)), nil
+		}
 		return api.NewToolCallResult("", fmt.Errorf("no EndpointSlices found for service %s/%s", namespace, serviceName)), nil
 	}
 
 	// Extract KeyFields from EndpointSlices
 	var keyFields []map[string]interface{}
-	for _, eps := range list.Items {
+	for _, eps := range items {
 		kf := map[string]interface{}{
 			"Name":      eps.GetName(),
 			"Namespace": eps.GetNamespace(),
@@ -123,7 +159,7 @@ func getServiceEndpoints(params api.ToolHandlerParams) (*api.ToolCallResult, err
 
 	resultObj := map[string]interface{}{
 		"KeyFields":         keyFields,
-		"RawEndpointSlices": list.Items,
+		"RawEndpointSlices": items,
 	}
 
 	data, err := yaml.Marshal(resultObj)
@@ -131,7 +167,11 @@ func getServiceEndpoints(params api.ToolHandlerParams) (*api.ToolCallResult, err
 		return api.NewToolCallResult("", fmt.Errorf("failed to marshal endpoint slices as yaml: %w", err)), nil
 	}
 
-	text := api.LimitString(params.Context, string(data))
+	text := string(data)
+	if truncated {
+		text = "# Partial EndpointSlice results from must-gather due to a size limit.\n" + text
+	}
+	text = api.LimitString(params.Context, text)
 	if list.GetContinue() == "" {
 		return api.NewToolCallResult(text, nil), nil
 	}

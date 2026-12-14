@@ -89,7 +89,7 @@ Retrieve the current CoreDNS configuration (`Corefile`) from the `dns-default` C
 
 #### get_service_endpoints
 
-Return `EndpointSlice` objects for a Service to verify backend pod availability. Use `limit` and `continue` to retrieve a large list one page at a time.
+Return `EndpointSlice` objects for a Service to verify backend pod availability. Use `limit` and `continue` to retrieve live cluster results one page at a time.
 
 **Parameters:**
 - `namespace` (string, required) — Service namespace.
@@ -196,11 +196,20 @@ Diagnostic metrics (via `netedge_query_prometheus`) interact with the in-cluster
 
 ## Offline Analysis (Must-Gather)
 
-The NetEdge toolset is designed to support both live-cluster and offline analysis modes. Currently, tools like `get_router_config`, `get_router_info`, and `exec_dns_in_pod` require a live cluster connection because they rely on `exec` commands or dynamic resource creation.
+`inspect_route`, `get_coredns_config`, and `get_service_endpoints` can read a selected local must-gather archive. Configure archive directories for the `openshift/mustgather` toolset and enable both toolsets:
 
-However, an upcoming integration will enable "Virtual Cluster" environments. By pointing the MCP server to a local `must-gather` archive or a remote Prow CI job URL, the agent will be able to debug past failures without live access.
+```toml
+toolsets = ["netedge", "openshift/mustgather"]
 
-*Note: The exact configuration mechanism for offline mode (e.g., `cluster="file:///path/to/must-gather"`) is under active development and will integrate with the `omc` (OpenShift Must-Gather Client).*
+[toolset_configs."openshift/mustgather"]
+mustgather_dirs = ["/path/to/must-gathers"]
+```
+
+The three tools advertise the `archive_id` parameter and offline support only when `openshift/mustgather` is enabled. Call `mustgather_list` to discover an archive's `archive_id`, then pass that ID to one of the three NetEdge tools. Omit `archive_id` to query the live cluster. An empty, invalid, or unknown ID returns an error. An archive request also returns an error if `openshift/mustgather` is disabled. Each call selects its own archive, so concurrent users can inspect different archives without changing a shared active archive.
+
+For offline `get_service_endpoints` calls, `limit` caps the number of matching EndpointSlices returned and `continue` is available only for live requests. The tool flags partial archive results when a size limit interrupts the list and returns an error if no slices fit.
+
+The other NetEdge tools still require a live cluster or a live network endpoint. This integration reads local archive directories; it does not download a remote Prow archive or run `omc`.
 
 ---
 
