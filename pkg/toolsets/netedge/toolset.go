@@ -26,7 +26,7 @@ func (t *Toolset) GetTools(_ context.Context, toolsetContext api.ToolsetContext)
 	return slices.Concat(
 		InitQueryPrometheus(),
 		withOfflineSupport(initCoreDNS(), toolsetContext.Config),
-		withOfflineSupport(initEndpoints(), toolsetContext.Config),
+		initEndpoints(toolsetContext.Config),
 		initProbeDNSLocal(),
 		initProbeHTTP(),
 		withOfflineSupport(initRoutes(), toolsetContext.Config),

@@ -28,7 +28,7 @@ func withOfflineSupport(tools []api.ServerTool, cfg *config.Config) []api.Server
 		}
 		tool.InputSchema.Properties["archive_id"] = &jsonschema.Schema{
 			Type:        "string",
-			Description: "Must-gather archive ID from mustgather_list. Omit for the live cluster.",
+			Description: "Nonempty must-gather archive ID from mustgather_list. Omit for the live cluster.",
 		}
 	}
 	return tools
@@ -38,13 +38,15 @@ func withOfflineSupport(tools []api.ServerTool, cfg *config.Config) []api.Server
 // A missing ID returns false to request the live cluster. Callers must check
 // the error first: an invalid ID must never fall back to the live cluster.
 func selectedArchive(params api.ToolHandlerParams) (*mg.Provider, bool, error) {
-	p := api.WrapParams(params)
-	id := p.OptionalString("archive_id", "")
-	if err := p.Err(); err != nil {
+	if _, supplied := params.GetArguments()["archive_id"]; !supplied {
+		return nil, false, nil
+	}
+	id, err := api.RequiredString(params, "archive_id")
+	if err != nil {
 		return nil, false, err
 	}
 	if id == "" {
-		return nil, false, nil
+		return nil, false, errors.New("archive_id must not be empty. Call mustgather_list to discover available archives")
 	}
 	if !offlineEnabled(params.Config) {
 		return nil, false, errors.New("archive_id requires the openshift/mustgather toolset to be enabled")

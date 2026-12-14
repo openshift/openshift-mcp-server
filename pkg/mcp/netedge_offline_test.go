@@ -174,6 +174,13 @@ func (s *NetEdgeOfflineSuite) TestLiveRequestAfterOfflineRequest() {
 	s.Require().NoError(err)
 	s.Require().False(result.IsError)
 	s.Equal(liveCorefile, result.Content[0].(*mcp.TextContent).Text)
+
+	s.Run("empty archive ID does not query the live cluster", func() {
+		result, err := s.CallTool("get_coredns_config", map[string]any{"archive_id": ""})
+		s.Require().NoError(err)
+		s.Require().True(result.IsError)
+		s.Contains(result.Content[0].(*mcp.TextContent).Text, "archive_id must not be empty")
+	})
 }
 
 func (s *NetEdgeOfflineSuite) TestUnknownArchiveDoesNotUseLiveCluster() {
@@ -190,6 +197,55 @@ func (s *NetEdgeOfflineSuite) TestMalformedArchiveIDDoesNotUseLiveCluster() {
 	s.Require().NoError(err)
 	s.Require().True(result.IsError)
 	s.Contains(result.Content[0].(*mcp.TextContent).Text, "archive_id")
+}
+
+func (s *NetEdgeOfflineSuite) TestOfflineEndpointSlicePaginationOptions() {
+	s.InitMcpClient()
+	s.Run("limit caps the offline list", func() {
+		args := map[string]any{"namespace": "openshift-ingress", "service": "router-default"}
+		full := s.callOffline("get_service_endpoints", args, s.firstID)
+		s.Require().Contains(full, "router-default-abcde")
+		s.Require().Contains(full, "router-default-fghij")
+
+		args["limit"] = 1
+		limited := s.callOffline("get_service_endpoints", args, s.firstID)
+		s.Contains(limited, "router-default-abcde")
+		s.NotContains(limited, "router-default-fghij")
+		s.NotContains(limited, "# continue:")
+	})
+	s.Run("continue is rejected for an archive", func() {
+		result, err := s.CallTool("get_service_endpoints", map[string]any{
+			"namespace":  "openshift-ingress",
+			"service":    "router-default",
+			"archive_id": s.firstID,
+			"continue":   "previous-page-token",
+		})
+		s.Require().NoError(err)
+		s.Require().True(result.IsError)
+		s.Contains(result.Content[0].(*mcp.TextContent).Text, "continue is only supported for live cluster calls")
+	})
+}
+
+func (s *NetEdgeOfflineSuite) TestOfflineEndpointSlicesReportPartialResults() {
+	s.Cfg.MaxResultBytes.SetForTest(512) // Enough for the first archive slice only.
+	s.InitMcpClient()
+	text := s.callOffline("get_service_endpoints", map[string]any{"namespace": "openshift-ingress", "service": "router-default"}, s.firstID)
+	s.Contains(text, "Partial EndpointSlice results")
+	s.Contains(text, "router-default-abcde")
+	s.NotContains(text, "router-default-fghij")
+}
+
+func (s *NetEdgeOfflineSuite) TestOfflineEndpointSlicesWhenNoSliceFits() {
+	s.Cfg.MaxResultBytes.SetForTest(128)
+	s.InitMcpClient()
+	result, err := s.CallTool("get_service_endpoints", map[string]any{
+		"namespace":  "openshift-ingress",
+		"service":    "router-default",
+		"archive_id": s.firstID,
+	})
+	s.Require().NoError(err)
+	s.Require().True(result.IsError)
+	s.Contains(result.Content[0].(*mcp.TextContent).Text, "no EndpointSlices fit within the must-gather result limit")
 }
 
 func (s *NetEdgeOfflineSuite) TestOfflineRouteRedactsTLSKey() {
