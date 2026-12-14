@@ -25,11 +25,11 @@ func (t *Toolset) GetDescription() string {
 func (t *Toolset) GetTools(ctx context.Context, toolsetContext api.ToolsetContext) []api.ServerTool {
 	return slices.Concat(
 		InitQueryPrometheus(ctx, toolsetContext.Inspector),
-		initCoreDNS(ctx, toolsetContext.Inspector),
-		initEndpoints(ctx, toolsetContext.Inspector),
+		withOfflineSupport(initCoreDNS(ctx, toolsetContext.Inspector), toolsetContext.Config),
+		initEndpoints(ctx, toolsetContext.Inspector, toolsetContext.Config),
 		initProbeDNSLocal(),
 		initProbeHTTP(),
-		initRoutes(ctx, toolsetContext.Inspector),
+		withOfflineSupport(initRoutes(ctx, toolsetContext.Inspector), toolsetContext.Config),
 		initExecDNSInPod(ctx, toolsetContext.Inspector),
 		initRouter(ctx, toolsetContext.Inspector),
 	)

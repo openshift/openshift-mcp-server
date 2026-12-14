@@ -17,19 +17,17 @@ import (
 	configuration "github.com/containers/kubernetes-mcp-server/pkg/config"
 	"github.com/containers/kubernetes-mcp-server/pkg/kubernetes"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets"
-	clusterDiagnosticsToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/cluster-diagnostics"
-	cniDiagnosticsToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/cni-diagnostics"
+	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/alertmanagement"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/config"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/core"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/helm"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/kcp"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/kiali"
+	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/korrel8r"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/kubevirt"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/logs"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/metrics"
-	mgToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/mustgather"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/otelcol"
-	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/ovnkubernetes"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/tekton"
 	"github.com/containers/kubernetes-mcp-server/pkg/toolsets/traces"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -69,6 +67,8 @@ func (s *ToolsetsSuite) SetupTest() {
 	// Set up default discovery handler for non-OpenShift cluster
 	s.Handle(test.NewDiscoveryClientHandler())
 	s.Cfg = configuration.BaseDefault()
+	// Target compatibility filtering is on by default; tests that need it set it explicitly.
+	s.Cfg.EnableTargetCompatibilityToolFilters.SetForTest(false)
 	s.Cfg.KubeConfig.SetForTest(s.KubeconfigFile(s.T()))
 	test.ApplyEnvtestClientLimits(s.Cfg)
 	s.updateJson = os.Getenv(updateJsonEnvVar) != ""
@@ -207,13 +207,56 @@ func (s *ToolsetsSuite) TestKubevirtToolsFilteredWithoutCRDs() {
 	})
 }
 
+func (s *ToolsetsSuite) TestKorrel8rConsoleToolsFilteredWithoutOpenShift() {
+	consoleTools := []string{"korrel8r_get_console", "korrel8r_show_in_console"}
+	s.Run("Korrel8r console tools are filtered out on a cluster with no OpenShift console", func() {
+		s.Cfg.Toolsets.SetForTest([]string{korrel8r.ToolsetName})
+		s.Cfg.EnableTargetCompatibilityToolFilters.SetForTest(true)
+		s.InitMcpClient()
+		tools, err := s.ListTools()
+		s.Require().NoError(err, "Expected no error from ListTools")
+		s.Require().NotNil(tools, "Expected tools from ListTools")
+		s.Run("console tools are not present", func() {
+			for _, tool := range tools.Tools {
+				s.Require().NotContains(consoleTools, tool.Name, "Expected %s to not be present on a non-OpenShift cluster", tool.Name)
+			}
+		})
+		s.Run("the other korrel8r tools are still present", func() {
+			found := false
+			for _, tool := range tools.Tools {
+				found = found || tool.Name == "korrel8r_list_domains"
+			}
+			s.True(found, "Expected korrel8r_list_domains to survive the console filter")
+		})
+	})
+}
+
+func (s *ToolsetsSuite) TestKorrel8rConsoleToolsPresentInOpenShift() {
+	s.Run("Korrel8r console tools are present on OpenShift", func() {
+		s.ResetHandlers()
+		s.Handle(test.NewInOpenShiftHandler())
+		s.Cfg.Toolsets.SetForTest([]string{korrel8r.ToolsetName})
+		s.Cfg.EnableTargetCompatibilityToolFilters.SetForTest(true)
+		s.InitMcpClient()
+		tools, err := s.ListTools()
+		s.Require().NoError(err, "Expected no error from ListTools")
+		s.Require().NotNil(tools, "Expected tools from ListTools")
+		found := map[string]bool{}
+		for _, tool := range tools.Tools {
+			found[tool.Name] = true
+		}
+		s.True(found["korrel8r_get_console"], "Expected korrel8r_get_console to be present on OpenShift")
+		s.True(found["korrel8r_show_in_console"], "Expected korrel8r_show_in_console to be present on OpenShift")
+	})
+}
+
 func (s *ToolsetsSuite) TestKialiToolsFilteredWhenURLUnreachable() {
 	s.Run("Kiali tools are filtered out when configured URL fails /api/status probe", func() {
 		toolsetName := (&kiali.Toolset{}).GetName()
 		kubeConfig := s.Cfg.KubeConfig.Get()
 		cfg, err := configuration.ReadToml(s.T().Context(), fmt.Appendf(nil, `
 			toolsets = ["%s"]
-			experimental_enable_target_compatibility_tool_filters = true
+			enable_target_compatibility_tool_filters = true
 			[toolset_configs.kiali]
 			url = "http://127.0.0.1:1"
 			insecure = true
@@ -405,15 +448,13 @@ func (s *ToolsetsSuite) TestGranularToolsetsTools() {
 	}))
 	s.handlePersesList(http.StatusOK, persesListWithInstance)
 	testCases := []api.Toolset{
+		&alertmanagement.Toolset{},
 		&core.Toolset{},
 		&config.Toolset{},
 		&helm.Toolset{},
 		&kiali.Toolset{},
+		&korrel8r.Toolset{},
 		&kubevirt.Toolset{},
-		&ovnkubernetes.Toolset{},
-		&tekton.Toolset{},
-		&clusterDiagnosticsToolset.Toolset{},
-		&cniDiagnosticsToolset.Toolset{},
 		&logs.Toolset{},
 		&metrics.Toolset{},
 		&otelcol.Toolset{},
@@ -436,41 +477,6 @@ func (s *ToolsetsSuite) TestGranularToolsetsTools() {
 			})
 		})
 	}
-}
-
-func (s *ToolsetsSuite) TestOpenShiftMustGatherToolsetPrompts() {
-	s.Run("OpenShift must-gather toolset prompts", func() {
-		s.Handle(test.NewInOpenShiftHandler())
-		toolsets.Clear()
-		toolsets.Register(&mgToolset.Toolset{})
-		s.Cfg.Toolsets.SetForTest([]string{"openshift/mustgather"})
-		s.InitMcpClient()
-		prompts, err := s.ListPrompts()
-		s.Run("ListPrompts returns prompts", func() {
-			s.NotNil(prompts, "Expected prompts from ListPrompts")
-			s.NoError(err, "Expected no error from ListPrompts")
-		})
-		s.Run("ListPrompts returns correct Prompt metadata", func() {
-			s.assertJsonSnapshot("toolsets-openshift-mustgather-prompts.json", prompts.Prompts)
-		})
-	})
-}
-
-func (s *ToolsetsSuite) TestOpenShiftMustGatherToolset() {
-	s.Run("OpenShift must-gather toolset", func() {
-		toolsets.Clear()
-		toolsets.Register(&mgToolset.Toolset{})
-		s.Cfg.Toolsets.SetForTest([]string{"openshift/mustgather"})
-		s.InitMcpClient()
-		tools, err := s.ListTools()
-		s.Run("ListTools returns tools", func() {
-			s.NotNil(tools, "Expected tools from ListTools")
-			s.NoError(err, "Expected no error from ListTools")
-		})
-		s.Run("ListTools returns correct Tool metadata", func() {
-			s.assertJsonSnapshot("toolsets-openshift-mustgather-tools.json", tools.Tools)
-		})
-	})
 }
 
 // TestAllCapabilitiesDeclareRBACMetadata fails when a registered toolset ships a tool, prompt,
@@ -580,6 +586,14 @@ func (f *fakeProvider) Discovery() api.AggregateDiscovery       { return f }
 func (f *fakeProvider) Unstructured() api.AggregateUnstructured { return f }
 func (f *fakeProvider) BearerToken(ctx context.Context) api.Results[string] {
 	return api.NewResults(ctx, f, func(context.Context, string) (string, error) { return "", nil })
+}
+func (f *fakeProvider) ServerResourcesForGroup(ctx context.Context, _ string) api.Results[[]*metav1.APIResourceList] {
+	return api.NewResults(ctx, f, func(context.Context, string) ([]*metav1.APIResourceList, error) {
+		return []*metav1.APIResourceList{{APIResources: []metav1.APIResource{
+			{Kind: "Project"}, {Kind: "Route"}, {Kind: "NodeMetrics"}, {Kind: "PodMetrics"},
+			{Kind: "VirtualMachine"}, {Kind: "VirtualMachineTemplate"},
+		}}}, nil
+	})
 }
 func (f *fakeProvider) ServerResourcesForGroupVersion(ctx context.Context, _ string) api.Results[*metav1.APIResourceList] {
 	return api.NewResults(ctx, f, func(context.Context, string) (*metav1.APIResourceList, error) {
@@ -713,4 +727,24 @@ func (s *ToolsetsSuite) assertJsonSnapshot(snapshotFile string, actual any) {
 
 func TestToolsets(t *testing.T) {
 	suite.Run(t, new(ToolsetsSuite))
+}
+
+func (s *ToolsetsSuite) TestAlertManagementUsesConfiguredEndpoint() {
+	toolsets.Clear()
+	toolsets.Register(&alertmanagement.Toolset{})
+	kubeconfig := s.Kubeconfig()
+	kubeconfig.Contexts["another-cluster"] = clientcmdapi.NewContext()
+	s.Cfg.KubeConfig.SetForTest(test.KubeconfigFile(s.T(), kubeconfig))
+	s.Cfg.Toolsets.SetForTest([]string{alertmanagement.ToolsetName})
+	s.InitMcpClient()
+	tools, err := s.ListTools()
+	s.Require().NoError(err)
+	s.Require().Len(tools.Tools, 6)
+	for _, tool := range tools.Tools {
+		schema, ok := tool.InputSchema.(map[string]any)
+		s.Require().True(ok)
+		properties, ok := schema["properties"].(map[string]any)
+		s.Require().True(ok)
+		s.NotContains(properties, "context", "%s must use its configured endpoint rather than select a Kubernetes target", tool.Name)
+	}
 }

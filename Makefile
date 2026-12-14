@@ -58,10 +58,10 @@ build-multiarch: ## Build the project for a specific OS/ARCH (used by container 
 .PHONY: build-all-platforms
 build-all-platforms: clean tidy format lint ## Build the project for all platforms
 	$(foreach os,$(OSES),$(foreach arch,$(ARCHS), \
-		GOOS=$(os) GOARCH=$(arch) go build $(COMMON_BUILD_ARGS) -o $(BINARY_NAME)-$(os)-$(arch)$(if $(findstring windows,$(os)),.exe,) ./cmd/kubernetes-mcp-server; \
+		GOOS=$(os) GOARCH=$(arch) CGO_ENABLED=0 go build $(COMMON_BUILD_ARGS) -o $(BINARY_NAME)-$(os)-$(arch)$(if $(findstring windows,$(os)),.exe,) ./cmd/kubernetes-mcp-server; \
 	))
 	$(foreach arch,$(LINUX_EXTRA_ARCHS), \
-		GOOS=linux GOARCH=$(arch) go build $(COMMON_BUILD_ARGS) -o $(BINARY_NAME)-linux-$(arch) ./cmd/kubernetes-mcp-server; \
+		GOOS=linux GOARCH=$(arch) CGO_ENABLED=0 go build $(COMMON_BUILD_ARGS) -o $(BINARY_NAME)-linux-$(arch) ./cmd/kubernetes-mcp-server; \
 	)
 
 .PHONY: test
@@ -85,6 +85,21 @@ tidy: ## Tidy up the go modules
 golangci-lint:
 	@[ "$$($(GOLANGCI_LINT) version --short 2>/dev/null)" = "$(patsubst v%,%,$(GOLANGCI_LINT_VERSION))" ] || { \
 		set -e ;\
+		case "$$(uname -s)" in \
+			MINGW*|MSYS*|CYGWIN*) \
+				if ! command -v unzip >/dev/null 2>&1; then \
+					shim_dir=$$(mktemp -d); \
+					trap 'rm -rf -- "$$shim_dir"' 0; \
+					win_root=$$(cygpath -u "$${SYSTEMROOT:-$${SystemRoot:?SystemRoot is not set}}"); \
+					WINDOWS_TAR="$$win_root/System32/tar.exe"; \
+					"$$WINDOWS_TAR" --version >/dev/null; \
+					printf '%s\n' '#!/bin/sh' '[ "$$#" -eq 1 ] || exit 2' \
+						'exec "$$WINDOWS_TAR" -xf "$$1"' > "$$shim_dir/unzip"; \
+					chmod +x "$$shim_dir/unzip"; \
+					PATH="$$shim_dir:$$PATH"; \
+					export PATH WINDOWS_TAR; \
+				fi ;; \
+		esac; \
 		curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b $(shell dirname $(GOLANGCI_LINT)) $(GOLANGCI_LINT_VERSION) ;\
 	}
 
@@ -104,6 +119,15 @@ update-codeowners: ## Generate .github/CODEOWNERS from .github/ownership.json
 .PHONY: check-codeowners
 check-codeowners: ## Check that .github/CODEOWNERS matches .github/ownership.json
 	go run ./internal/tools/update-codeowners/main.go -check
+
+.PHONY: pre-commit
+pre-commit: ## Generate artifacts, format, lint, build, and test before committing
+	$(MAKE) test-update-snapshots
+	$(MAKE) update-readme-tools
+	$(MAKE) update-codeowners
+	$(MAKE) check-codeowners
+	$(MAKE) build
+	$(MAKE) test
 
 ##@ Local Development
 

@@ -264,7 +264,7 @@ If the new files fail to parse (including unknown keys), a non-reloadable option
 
 A SIGHUP that would change a non-reloadable option is rejected and the process exits. Restart to apply those values. That includes:
 
-- Listen/TLS: `port`, `bind_address`, `metrics_port`, `tls_cert`, `tls_key`, `require_tls`, `tls_min_version`, `tls_cipher_suites`, `http.read_header_timeout`
+- Listen/TLS: `port`, `bind_address`, `metrics_port`, `metrics_bind_address`, `tls_cert`, `tls_key`, `require_tls`, `tls_min_version`, `tls_cipher_suites`, `http.read_header_timeout`
 - Process shape: `stateless`, `disable_localhost_protection`, `server_instructions`, `apps_enabled`
 - Cluster connection: `kubeconfig`, `cluster_provider_strategy`, `cluster_provider_configs`
 - Kubernetes client: `kube_client_qps`, `kube_client_burst`, watcher/poll timings
@@ -281,8 +281,9 @@ SIGHUP is not available on Windows; restart the process.
 | `log_level` | integer | `0` | Logging verbosity level (0-9). Higher values produce more verbose output. Similar to [kubectl logging levels](https://kubernetes.io/docs/reference/kubectl/quick-reference/#kubectl-output-verbosity-and-debugging). |
 | `log_file` | string | `""` | Path to a server log file. Required for logging in stdio mode (where stdout is reserved for the MCP protocol); replaces stdout logging in HTTP mode. The file is created if it does not exist and opened in append mode (`O_APPEND`, `0o600`). Use the special value `stderr` to route logs to stderr without opening a file. |
 | `port` | string | `""` | When set, starts the MCP server in HTTP mode (Streamable HTTP at `/mcp`) on the specified port. |
-| `bind_address` | string | `"0.0.0.0"` | Address to bind the HTTP server to. Set to `127.0.0.1` to restrict to localhost. A warning is logged when listening on all interfaces (`0.0.0.0` or `::`) without TLS or OAuth, and when a separate metrics port is bound to all interfaces (the metrics server never uses TLS or OAuth). |
-| `metrics_port` | string | `""` | When set (in HTTP mode), starts a separate HTTP server on this port serving only `/metrics`, `/stats`, and `/healthz` endpoints. Useful for Kubernetes deployments with network policies to separate metrics scraping from MCP protocol access. The metrics server uses the same `bind_address` but does not use TLS or OAuth. A warning is logged if `bind_address` is all interfaces (`0.0.0.0` or `::`). |
+| `bind_address` | string | `"0.0.0.0"` | Address to bind the HTTP server to. Set to `127.0.0.1` to restrict to localhost. A warning is logged when listening on all interfaces (`0.0.0.0` or `::`) without TLS or OAuth, and when the separate metrics server is bound to all interfaces (the metrics server never uses TLS or OAuth). |
+| `metrics_port` | string | `""` | When set (in HTTP mode), starts a separate HTTP server on this port serving only `/metrics`, `/stats`, and `/healthz` endpoints. Useful for Kubernetes deployments with network policies to separate metrics scraping from MCP protocol access. The metrics server binds to `metrics_bind_address`, or to `bind_address` when that is empty, and does not use TLS or OAuth. A warning is logged if it is bound to all interfaces (`0.0.0.0` or `::`). |
+| `metrics_bind_address` | string | `""` | Address to bind the separate metrics server (`metrics_port`) to. Empty uses `bind_address`. Lets the MCP port stay on `127.0.0.1` behind a proxy while `/metrics` and `/healthz` stay reachable for Prometheus and kubelet probes. Requires `metrics_port`. |
 | `list_output` | string | `"table"` | Output format for resource list operations. Valid values: `yaml`, `table`. |
 | `apps_enabled` | boolean | `false` | Enables MCP Apps resources and interactive views for tools that support them. Requires server restart. |
 | `stateless` | boolean | `false` | When `true`, disables tool and prompt change notifications. Useful for container deployments, load balancing, and serverless environments. |
@@ -295,7 +296,7 @@ SIGHUP is not available on Windows; restart the process.
 
 The Streamable HTTP handler (go-sdk) rejects requests accepted on a loopback address (`127.0.0.1`, `::1`) when `Host` is not localhost. That blocks browser DNS rebinding against a local MCP server. It also 403s the usual in-pod sidecar pattern: kube-rbac-proxy `--upstream=http://127.0.0.1:8080/` keeps `Host: <service>:<port>`. Set `disable_localhost_protection = true` in that case.
 
-For that sidecar deploy, also set `bind_address = "127.0.0.1"` so only the proxy can reach the MCP port. The flag is not what enforces that: default `bind_address` is `0.0.0.0`, and traffic to `podIP:<port>` never hits the Host check (the accept address is not loopback), so other pods can skip kube-rbac-proxy. `metrics_port` uses the same `bind_address`; cluster Prometheus scrapes will fail unless metrics are scraped from a sidecar or you keep a non-loopback bind.
+For that sidecar deploy, also set `bind_address = "127.0.0.1"` so only the proxy can reach the MCP port. The flag is not what enforces that: default `bind_address` is `0.0.0.0`, and traffic to `podIP:<port>` never hits the Host check (the accept address is not loopback), so other pods can skip kube-rbac-proxy. `metrics_port` uses `bind_address` too unless you set `metrics_bind_address`: set it to `0.0.0.0` so cluster Prometheus can scrape `/metrics` and the kubelet can probe `/healthz` on the metrics port while the MCP port stays on loopback.
 
 Do not enable `disable_localhost_protection` for a laptop process listening on all interfaces without a trusted proxy. `trust_proxy_headers` does not rewrite `Host` and does not disable this check. Changing the value requires a restart.
 
@@ -304,6 +305,8 @@ Do not enable `disable_localhost_protection` for a laptop process listening on a
 port = "8080"
 bind_address = "127.0.0.1"
 disable_localhost_protection = true
+metrics_port = "9090"
+metrics_bind_address = "0.0.0.0"  # scrape and probe the metrics port directly
 ```
 
 **Example:**
@@ -405,10 +408,9 @@ Kiali, NetObserv, Loki, and Tempo apply it when they read the body.
 An exact fit is allowed.
 The next byte closes the body and returns an error, so client-go does not decode the rest.
 A list over that cap is the same error, with no partial page.
-`resources_list`, `pods_list`, `pods_list_in_namespace`, `pods_top`, `nodes_top`, `namespaces_list`, `projects_list`, `events_list`, and `get_service_endpoints` take `limit` and `continue`.
+`resources_list`, `pods_list`, `pods_list_in_namespace`, `pods_top`, `nodes_top`, `namespaces_list`, `projects_list`, and `events_list` take `limit` and `continue`.
 Omit `limit` to list everything.
 Set it, and send the `continue` token from the previous page with the same selectors, to retrieve the next Kubernetes list page.
-`oadp-troubleshoot` takes the same arguments: `continue` pages its Warning events, and `limit` pages every Kubernetes list in that prompt.
 `helm_list` takes `limit` and `offset`.
 Helm applies those after it has loaded the release secrets, so a secret list that exceeds this cap still fails.
 NetObserv flow export is the exception: it keeps the bytes already read and appends a truncation notice.
@@ -444,6 +446,7 @@ max_in_flight = 64
 |-------|------|---------|-------------|
 | `kubeconfig` 🔒 | string | `""` | Path to the Kubernetes configuration file. A non-empty path selects the kubeconfig provider (including from a pod). If empty, client-go uses in-cluster config or `$KUBECONFIG` / `~/.kube/config`. `$KUBECONFIG` is not a server option. |
 | `cluster_provider_strategy` | string | auto-detect | How the server finds clusters. Valid values: `kubeconfig`, `in-cluster`, `kcp`, `disabled`. Optional when `kubeconfig` is set. Use this to pin `in-cluster`, `kcp`, `disabled`, or a custom/downstream provider. |
+| `ca_refresh_interval` | duration | `"24h"` | How often a CA fetched via the `caURL` kubeconfig cluster extension is re-fetched so a rotated cluster CA is picked up without a restart. Use `0s` to disable automatic re-fetching; the CA is then only refreshed when a manager is rebuilt or via an on-demand SIGHUP re-fetch. |
 
 **Example:**
 ```toml
@@ -576,6 +579,35 @@ If the server starts but operations fail (e.g., `failed to list namespaces: unkn
 3. **Permissions** — The credentials in the kubeconfig must have sufficient RBAC permissions on the target cluster.
 4. **TLS certificates** — If the external cluster uses a private CA, the CA certificate must be included in the kubeconfig or mounted separately.
 
+#### CA served over HTTPS
+
+When a cluster's API-server CA is served over HTTPS (e.g. an endpoint mirroring the cluster CA for cross-cluster consumers), a kubeconfig cluster entry can point at that URL instead of embedding the CA:
+
+```yaml
+apiVersion: v1
+clusters:
+- name: production
+  cluster:
+    server: https://kubernetes.default.svc
+    extensions:
+    - name: kubernetes-mcp-server
+      extension:
+        caURL: https://ca.production.example.com/
+```
+
+At manager creation the server fetches the CA from `caURL`, caches it to a file and points the Kubernetes client at that file. Because the client reloads CA files it is pointed at, a rotated CA (e.g. after the cluster is re-provisioned) is picked up without a restart; `ca_refresh_interval` controls how often the cache is re-fetched (default `24h`, `0s` disables). Other tools ignore the extension entirely.
+
+Notes:
+
+- The URL must be `https`. A trust root fetched over cleartext could be swapped by a network attacker, who could then impersonate the cluster the CA is meant to authenticate. Redirects are followed only to other `https` URLs, and the chain is capped.
+- The endpoint serving `caURL` must present a certificate the MCP process **already trusts** — system roots or `SSL_CERT_FILE` — **not** the cluster CA being fetched. This is a different trust domain from “the URL must be https”: a private-CA-signed endpoint fails at manager creation. Point `caURL` at something trusted by the process, or add its certificate to the process trust store.
+- The response must be a PEM CA certificate; other content fails fast with a clear error.
+- client-go re-checks the cached file roughly every 5 minutes (the `ClientsAllowCARotation` feature, beta and enabled by default in client-go 1.36+), so a rotation converges once the refresher writes the new CA; setting `ca_refresh_interval` below that cadence does not speed it up. With that feature disabled (e.g. `KUBE_FEATURE_ClientsAllowCARotation=false`), the client no longer re-reads the file, so a changed CA is only picked up when a manager is rebuilt.
+- Sending SIGHUP to reload configuration also triggers an immediate CA re-fetch, so a rotated CA can be picked up without waiting out `ca_refresh_interval` or restarting.
+- The cache directory (a subdirectory of the system temp dir, which honors `$TMPDIR`) must be writable. With a read-only root filesystem, mount an emptyDir at `/tmp` or set `$TMPDIR` to writable storage. The cache directory is per user (its name includes the user's uid on unix), so different users on one host do not collide.
+- The initial fetch happens at manager creation; if it fails (unreachable endpoint, non-PEM response), manager creation fails rather than silently using an empty trust store. For the default context that is startup; lazily-created contexts (other targets) surface the error on first use.
+- Applies to every cluster provider strategy backed by a kubeconfig (`kubeconfig` and `kcp`).
+
 ### Cluster Authorization
 
 Kubernetes RBAC on the identity this server authenticates as is the access control to rely on for Kubernetes API calls. That identity is either the client's bearer token or a server credential such as a kubeconfig user or an in-cluster ServiceAccount. Scope a server credential with a Role or ClusterRole, as described in the [Kubernetes setup guide](getting-started-kubernetes.md). That boundary still holds when a tool annotation is wrong or the same credentials are used outside this process. [Tool RBAC metadata](tool-rbac-metadata.md) tells a client which permissions a tool may need so it can prepare that RBAC. The metadata does not grant access.
@@ -588,7 +620,7 @@ Non-Kubernetes backends enforce their own checks on the credential this server p
 - **Request denial.** `denied_resources` rejects matching group/version/kind calls on the Kubernetes client and omits those kinds from discovery. A match is by kind and API version. Verb, namespace, and name are ignored. An empty `kind` matches every kind in that group and version. Calls made with another HTTP client — Kiali, NetObserv, Prometheus, Loki, Tempo, and Helm registry fetches — do not consult this list.
 - **Prompts and pre-checks.** `confirmation_rules` prompt at tool invocation and on the Kubernetes client path. If the client cannot elicit a confirmation, the call proceeds unless `confirmation_fallback` is `"deny"` (the default is `"allow"`). With `validation_enabled`, the server sends a `SelfSubjectAccessReview` before the Kubernetes call. The API server still authorizes the real request. Schema validation from that flag checks the manifest.
 
-`experimental_enable_target_compatibility_tool_filters` hides tools whose required APIs are absent. See [Target compatibility](#target-compatibility). That filter reflects which APIs the cluster advertises.
+`enable_target_compatibility_tool_filters` (on by default) hides tools whose required APIs are absent. See [Target compatibility](#target-compatibility). That filter reflects which APIs the cluster advertises.
 
 OAuth settings (`require_oauth`, `authorization_url`, `skip_jwt_verification`, and the rest of [OAuth and Authorization](#oauth-and-authorization)), `cluster_auth_mode`, and TLS settings configure how clients authenticate to this server and which identity is sent to the cluster. Those settings stand apart from the guardrails in this section. With `cluster_auth_mode = "passthrough"` (the default when a bearer token is present), the API server authorizes that token, after token exchange when configured. With `cluster_auth_mode = "kubeconfig"`, or when no token is present and passthrough falls back, the API server authorizes the kubeconfig or in-cluster ServiceAccount identity.
 
@@ -624,26 +656,29 @@ Best-effort guardrail. It does not change the cluster permissions of the identit
 
 <!-- AVAILABLE-TOOLSETS-START -->
 
-| Toolset               | Description                                                                                                                                                                                                                             | Default |
-|-----------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------|
-| cluster-diagnostics   | Tools for cluster diagnostics and troubleshooting                                                                                                                                                                                       |         |
-| cni-diagnostics       | Tools for Container Network Interface (CNI) diagnostics and troubleshooting                                                                                                                                                             |         |
-| config                | View and manage the current local Kubernetes configuration (kubeconfig)                                                                                                                                                                 | ✓       |
-| core                  | Most common tools for Kubernetes management (Pods, Generic Resources, Events, etc.)                                                                                                                                                     | ✓       |
-| helm                  | Tools for managing Helm charts and releases                                                                                                                                                                                             |         |
-| kcp                   | Manage kcp workspaces and multi-tenancy features                                                                                                                                                                                        |         |
-| kubevirt              | OpenShift Virtualization tools for managing virtual machines, check the [OpenShift Virtualization documentation](https://github.com/openshift/openshift-mcp-server/blob/main/docs/kubevirt.md) for more details.                        |         |
-| netedge               | NetEdge troubleshooting tools for OpenShift                                                                                                                                                                                             |         |
-| netobserv             | Network observability tools backed by the NetObserv console plugin API (flows, metrics, export). Check the [NetObserv documentation](https://github.com/containers/kubernetes-mcp-server/blob/main/docs/NETOBSERV.md) for more details. |         |
-| oadp                  | OADP (OpenShift API for Data Protection) tools for managing Velero backups, restores, and schedules                                                                                                                                     |         |
-| observability/logs    | Toolset for querying Loki logs                                                                                                                                                                                                          |         |
-| observability/metrics | Toolset for querying Prometheus and Alertmanager endpoints in efficient ways.                                                                                                                                                           |         |
-| observability/otelcol | Toolset for OpenTelemetry Collector configuration assistance including schema validation, component documentation, and version management.                                                                                              |         |
-| observability/traces  | Distributed tracing tools for discovering Tempo instances, searching and retrieving traces, and exploring trace attributes.                                                                                                             |         |
-| openshift/mustgather  | Analyze OpenShift must-gather archives offline without a live cluster connection. Call mustgather_list first to discover available archives and their archive_id, then pass that ID to the other mustgather_* tools.                    |         |
-| ossm                  | Most common tools for managing OSSM, check the [OSSM documentation](https://github.com/openshift/openshift-mcp-server/blob/main/docs/OSSM.md) for more details.                                                                         |         |
-| ovn-kubernetes        | OVN-Kubernetes CNI network troubleshooting tools                                                                                                                                                                                        |         |
-| tekton                | Tekton pipeline management tools for Pipelines, PipelineRuns, Tasks, TaskRuns, and troubleshooting.                                                                                                                                     |         |
+| Toolset                        | Description                                                                                                                                                                                                                                                                                                                                                         | Default |
+|--------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------|
+| cluster-diagnostics            | Tools for cluster diagnostics and troubleshooting                                                                                                                                                                                                                                                                                                                   |         |
+| cni-diagnostics                | Tools for Container Network Interface (CNI) diagnostics and troubleshooting                                                                                                                                                                                                                                                                                         |         |
+| config                         | View and manage the current local Kubernetes configuration (kubeconfig)                                                                                                                                                                                                                                                                                             | ✓       |
+| core                           | Most common tools for Kubernetes management (Pods, Generic Resources, Events, etc.)                                                                                                                                                                                                                                                                                 | ✓       |
+| helm                           | Tools for managing Helm charts and releases                                                                                                                                                                                                                                                                                                                         |         |
+| kcp                            | Manage kcp workspaces and multi-tenancy features                                                                                                                                                                                                                                                                                                                    |         |
+| kubevirt                       | OpenShift Virtualization tools for managing virtual machines, check the [OpenShift Virtualization documentation](https://github.com/openshift/openshift-mcp-server/blob/main/docs/kubevirt.md) for more details.                                                                                                                                                    |         |
+| netedge                        | NetEdge troubleshooting tools for OpenShift                                                                                                                                                                                                                                                                                                                         |         |
+| netobserv                      | Network observability tools backed by the NetObserv console plugin API (flows, metrics, export). Check the [NetObserv documentation](https://github.com/containers/kubernetes-mcp-server/blob/main/docs/NETOBSERV.md) for more details.                                                                                                                             |         |
+| oadp                           | OADP (OpenShift API for Data Protection) tools for managing Velero backups, restores, and schedules                                                                                                                                                                                                                                                                 |         |
+| observability/alert-management | Toolset for listing OpenShift alerts and managing alert rules via the monitoring-plugin management API.                                                                                                                                                                                                                                                             |         |
+| observability/incidents        | List the current firing incidents in the cluster. One incident is a group of related alerts that are likely triggered by the same root cause. Use this tool to analyze the cluster health status and determine why a component is failing or degraded. Analyze the alerts within each incident to identify affected components and understand the reported problem. |         |
+| observability/korrel8r         | Correlate Kubernetes resources with logs, metrics, alerts, and traces using Korrel8r.                                                                                                                                                                                                                                                                               |         |
+| observability/logs             | Toolset for querying Loki logs                                                                                                                                                                                                                                                                                                                                      |         |
+| observability/metrics          | Toolset for querying Prometheus and Alertmanager, including listing, creating, updating, and deleting silences.                                                                                                                                                                                                                                                     |         |
+| observability/otelcol          | Toolset for OpenTelemetry Collector configuration assistance including schema validation, component documentation, and version management.                                                                                                                                                                                                                          |         |
+| observability/traces           | Distributed tracing tools for discovering Tempo instances, searching and retrieving traces, and exploring trace attributes.                                                                                                                                                                                                                                         |         |
+| openshift/mustgather           | Analyze OpenShift must-gather archives offline without a live cluster connection. Call mustgather_list first to discover available archives and their archive_id, then pass that ID to the other mustgather_* tools.                                                                                                                                                |         |
+| ossm                           | Most common tools for managing OSSM, check the [OSSM documentation](https://github.com/openshift/openshift-mcp-server/blob/main/docs/ossm.md) for more details.                                                                                                                                                                                                     |         |
+| ovn-kubernetes                 | OVN-Kubernetes CNI network troubleshooting tools                                                                                                                                                                                                                                                                                                                    |         |
+| tekton                         | Tekton pipeline management tools for Pipelines, PipelineRuns, Tasks, TaskRuns, and troubleshooting.                                                                                                                                                                                                                                                                 |         |
 
 <!-- AVAILABLE-TOOLSETS-END -->
 
@@ -708,12 +743,14 @@ Hides tools that require API groups the target cluster does not advertise. This 
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `experimental_enable_target_compatibility_tool_filters` | boolean | `false` | When `true`, tools that require API groups absent from the cluster are hidden (for example OpenShift-only `projects_list`, or `pods_top` / `nodes_top` when the Metrics Server API is unavailable). **NOTE:** This feature is experimental, and this option is subject to change or removal in a future release. |
+| `enable_target_compatibility_tool_filters` | boolean | `true` | When `true`, tools that require API groups absent from the cluster are hidden (for example OpenShift-only `projects_list`, or `pods_top` / `nodes_top` when the Metrics Server API is unavailable). Set to `false` to turn this check off, so no tool is hidden for a missing API group (other settings such as `read_only` can still hide tools). |
+
+The old name `experimental_enable_target_compatibility_tool_filters` is deprecated and still read, with a warning in the log. See [Configuration Changes](configuration-changes.md#target-compatibility-filters-on-by-default).
 
 **Example:**
 ```toml
-# Probe every target for API-group compatibility
-experimental_enable_target_compatibility_tool_filters = true
+# Do not hide tools based on which API groups the target cluster(s) support
+enable_target_compatibility_tool_filters = false
 ```
 
 ### Tool Overrides
@@ -944,6 +981,9 @@ cluster_auth_mode     = "passthrough"
 - **Security note:** Use this **ONLY** when the cluster (or a trusted upstream component such as a reverse proxy or OIDC sidecar) is configured to validate tokens. Without that, the MCP server is effectively unauthenticated
 - `oauth_audience`, `authorization_url`, and other JWT-related options are **ignored** in this mode
 
+To exchange tokens with a different audience or identity provider per kubeconfig context, see
+[Per-target token exchange](#per-target-token-exchange-kubeconfig-provider).
+
 For a complete OIDC setup guide, see [KEYCLOAK_OIDC_SETUP.md](KEYCLOAK_OIDC_SETUP.md) or [ENTRA_ID_SETUP.md](ENTRA_ID_SETUP.md).
 
 ### Telemetry
@@ -1059,6 +1099,8 @@ message = "Accessing a Secret."
 
 Some toolsets accept additional configuration via the `toolset_configs` map.
 
+For the opt-in alert management toolset, see [Alert management](alert-management.md).
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `toolset_configs` | map | Toolset-specific configuration sections. |
@@ -1075,14 +1117,6 @@ token = "your-kiali-token"
 [toolset_configs.helm]
 allowed_registries = ["oci://ghcr.io/myorg", "https://charts.example.com"]
 storage_driver = "configmap"
-```
-
-**Example (OpenShift Must-Gather):**
-```toml
-[toolset_configs."openshift/mustgather"]
-mustgather_dirs = ["/var/data/must-gather", "/home/user/downloads/must-gather.local.123"]
-tail_limit = 1000
-max_output_size = 1048576
 ```
 
 #### Helm Configuration
@@ -1103,17 +1137,8 @@ The Helm toolset supports an optional `allowed_registries` allowlist to restrict
 
 **Accepted risk:** bare filesystem paths (e.g. `/absolute/path`, `./relative/path`) are not blocked when no allowlist is configured, because they are indistinguishable from Helm repository references at the string level. When the server runs in a container, the blast radius is limited to the container filesystem. To fully restrict chart sources, configure `allowed_registries`.
 
-#### OpenShift Must-Gather Configuration
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `mustgather_dirs` | string array | Directories the `openshift/mustgather` toolset scans for must-gather archives. Each entry may be a directory containing must-gather archives as sub-directories, or a directory that is itself an archive. Archives are addressed by the stable `archive_id` returned by `mustgather_list`. |
-| `tail_limit` | integer | Maximum number of lines the pod-log tools keep when a caller requests tailing (the `tail` parameter). A larger `tail` is capped to this value, bounding the allocation for the tail buffer. Defaults to `1000` when unset. |
-| `max_output_size` | integer | Maximum aggregate size, in bytes, of log output returned by a single pod-log tool call. Output beyond this is truncated. Defaults to `1048576` (1 MiB) when unset. |
-
 Refer to individual toolset documentation for available options:
 - [Kiali Configuration](KIALI.md)
-- [Metrics](observability/metrics.md), [Logs](observability/logs.md), [Tracing](observability/tracing.md), [OpenTelemetry Collector](observability/otelcol.md)
 
 ### Cluster Provider Configuration
 
@@ -1127,6 +1152,95 @@ Configure cluster provider-specific settings via the `cluster_provider_configs` 
 ```toml
 [cluster_provider_configs.kcp]
 # kcp-specific configuration
+```
+
+#### Per-target token exchange (kubeconfig provider)
+
+With `cluster_provider_strategy = "kubeconfig"`, each kubeconfig context can carry its own
+token exchange configuration under `cluster_provider_configs.kubeconfig.targets.<context>`.
+This lets one server mint tokens with a different audience, or against a different identity
+provider, for each cluster it manages (for example an ACM hub and its spoke clusters).
+
+Every target is a complete, self-contained exchange configuration: nothing is inherited from
+the global [`[token_exchange]`](#oauth-and-authorization) block, so different contexts can
+exchange against different identity providers. A context without a target entry uses the
+global `[token_exchange]` configuration (if any) unchanged. `token_url` is required on every
+target, and `token_exchange_strategy` — shared by all targets — is required on the
+`[cluster_provider_configs.kubeconfig]` table whenever any target is configured. This mirrors
+how the downstream ACM hub provider configures per-cluster exchange
+(`token_exchange_strategy` + explicit `clusters` entries).
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `token_url` | yes | Token-exchange endpoint for this target. |
+| `audience` | no | Audience requested during exchange. |
+| `scopes` | no | Scopes requested during exchange. |
+| `subject_token_type` | no | RFC 8693 `subject_token_type` override. |
+| `requested_token_type` | no | RFC 8693 `requested_token_type` override. |
+| `subject_issuer` | no | Keycloak `subject_issuer` for cross-realm exchange. |
+| `certificate_authority` | no | CA bundle for this target's token endpoint; falls back to the top-level `certificate_authority`. |
+| `client_auth.*` | no | Same fields and rules as the global block (`method`, `client_id`, `client_secret`, `certificate_file`, `private_key_file`, `token_file`). |
+
+Targets are validated when the configuration loads (field syntax, including the required
+`token_url` and `token_exchange_strategy`) and when the server starts: each target must name
+a context that exists in the kubeconfig, so a mistyped name fails loudly instead of silently
+skipping the exchange it was meant to configure. Per-target exchange follows the same cluster
+auth rules as the global block — it requires `require_oauth = true` and is rejected with
+`cluster_auth_mode = "kubeconfig"` — and those rules run with config validation, so they are
+enforced at startup and on reload alike.
+
+`cluster_provider_configs` is not reloadable: target entries apply until the process restarts.
+Because targets are self-contained, reloading or removing the global `[token_exchange]` block
+never affects them.
+
+Context names containing dots must be quoted in the table header, otherwise TOML reads them as
+nested tables: `[cluster_provider_configs.kubeconfig.targets."prod.example"]`.
+
+**Example (hub and spoke sharing one Keycloak, different audiences):**
+```toml
+cluster_provider_strategy = "kubeconfig"
+cluster_auth_mode = "passthrough"
+require_oauth = true
+
+[token_exchange]
+strategy = "rfc8693"
+token_url = "https://keycloak.example.com/realms/hub/protocol/openid-connect/token"
+audience = "hub"
+
+[token_exchange.client_auth]
+method = "client_secret_basic"
+client_id = "mcp-server"
+client_secret = "your-client-secret"
+
+[cluster_provider_configs.kubeconfig]
+token_exchange_strategy = "rfc8693"
+
+[cluster_provider_configs.kubeconfig.targets.spoke]
+token_url = "https://keycloak.example.com/realms/hub/protocol/openid-connect/token"
+audience = "spoke"
+scopes = ["mcp:spoke"]
+
+[cluster_provider_configs.kubeconfig.targets.spoke.client_auth]
+method = "client_secret_basic"
+client_id = "mcp-server"
+client_secret = "your-client-secret"
+```
+
+**Example (target on a separate identity provider):**
+```toml
+[cluster_provider_configs.kubeconfig]
+token_exchange_strategy = "rfc8693"
+
+[cluster_provider_configs.kubeconfig.targets."partner.example"]
+token_url = "https://sts.partner.example/oauth/token"
+audience = "partner-cluster"
+certificate_authority = "/etc/partner-ca.crt"
+
+[cluster_provider_configs.kubeconfig.targets."partner.example".client_auth]
+method = "private_key_jwt"
+client_id = "mcp-server"
+certificate_file = "/etc/partner/client.crt"
+private_key_file = "/etc/partner/client.key"
 ```
 
 ## Environment Variables
@@ -1242,16 +1356,6 @@ traces_sampler_arg = 0.1
 # Toolset-specific configuration
 [toolset_configs.kiali]
 url = "https://kiali.example.com"
-
-# Observability toolsets — see docs/observability/{metrics,logs,tracing,otelcol}.md
-# [toolset_configs."observability/metrics"]
-# [toolset_configs."observability/logs"]
-# [toolset_configs."observability/traces"]
-# [toolset_configs."observability/otelcol"]
-
-# OpenShift must-gather toolset — directories scanned for must-gather archives
-# [toolset_configs."openshift/mustgather"]
-# mustgather_dirs = ["/var/data/must-gather"]
 
 [toolset_configs.helm]
 allowed_registries = ["oci://ghcr.io/myorg", "https://charts.example.com"]

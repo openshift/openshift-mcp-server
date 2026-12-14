@@ -32,6 +32,15 @@ func (m *mockKialiInspector) GetTargets(context.Context) ([]string, error) {
 func (m *mockKialiInspector) GetDefaultTarget() string       { return "" }
 func (m *mockKialiInspector) GetTargetParameterName() string { return "" }
 func (m *mockKialiInspector) IsMultiTarget() bool            { return false }
+func (m *mockKialiInspector) ServerResourcesForGroup(ctx context.Context, _ string) api.Results[[]*metav1.APIResourceList] {
+	return api.NewResults(ctx, m, func(context.Context, string) ([]*metav1.APIResourceList, error) {
+		list := &metav1.APIResourceList{}
+		if m.available {
+			list.APIResources = []metav1.APIResource{{Kind: KialiGVK.Kind}}
+		}
+		return []*metav1.APIResourceList{list}, nil
+	})
+}
 func (m *mockKialiInspector) ServerResourcesForGroupVersion(ctx context.Context, groupVersion string) api.Results[*metav1.APIResourceList] {
 	return api.NewResults(ctx, m, func(context.Context, string) (*metav1.APIResourceList, error) {
 		list := &metav1.APIResourceList{}
@@ -339,7 +348,7 @@ func TestHasKiali_DiscoverFromCR(t *testing.T) {
 			"metadata":   map[string]any{"name": "kiali", "namespace": "istio-system"},
 		}}
 		inspector := &mockKialiInspectorWithCRs{crs: []unstructured.Unstructured{*cr}}
-		url, ok := discoverAndValidateInternalURL(context.Background(), inspector, &Config{}, nil, "")
+		url, _, ok := discoverAndValidateInternalURL(context.Background(), inspector, &Config{}, nil, "")
 		if ok || url != "" {
 			t.Fatalf("expected discovery to fail for unreachable in-cluster URL, got %q", url)
 		}

@@ -15,12 +15,30 @@
   "ignorePaths": ["Dockerfile", "/npm/**", "/docs/**", "/python/**"],
   "packageRules": [
     {
+      "description": "Group PatternFly monorepo packages into a single PR",
+      "groupName": "PatternFly",
+      "matchPackagePrefixes": ["@patternfly/"],
+      "matchManagers": ["npm"]
+    },
+    {
       "matchCategories": ["python"],
       "enabled": false
     },
     {
       "matchManagers": ["helm-values"],
       "recreateWhen": "auto"
+    },
+    {
+      "description": "npm deps in test/browser are managed upstream by dependabot and arrive via sync",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["test/browser/**"],
+      "enabled": false
+    },
+    {
+      "description": "Loki operator kustomize ref managed upstream, arrives via sync",
+      "matchManagers": ["kustomize"],
+      "matchFileNames": ["test/e2e/manifests/obs/loki/**"],
+      "enabled": false
     }
   ],
   "tekton": {
