@@ -438,6 +438,11 @@ The discovery REST client has a bounded per-client timeout, but this is **not a
 global deadline guarantee** for aggregate inspection. No provider/watcher policy
 or ordinary non-discovery HTTP behavior changes here.
 
+When `openshift/mustgather` is enabled, `inspect_route`, `get_coredns_config`
+and `get_service_endpoints` are registered without their requirement so
+`archive_id` calls work when the live cluster lacks the GVK. Every other tool
+keeps its requirement, and all eight apply when must-gather is disabled.
+
 ## Workflow trust and deployment status
 
 The workflow separates a secret-free, read-only candidate build from protected
@@ -542,7 +547,7 @@ gate requires successful check, fresh valid nonempty results, successful summary
 and verification, and successful applicable diff. A missing baseline is an
 explicit optional absence; a corrupt present baseline fails. Task/assertion
 thresholds remain **0.8**, not 100% task success; task assertions, maxToolCalls,
-security defaults are unchanged. Both CI Go setup steps select exact Go 1.26.10
+security defaults are unchanged. Both CI Go setup steps select exact Go 1.27.3
 to match the current module compiler requirement. Generic composite thresholds
 still default to 1.0. Reporter artifacts are bounded typed DATA, isolated per
 suite and API-bound to source run/attempt/current reviewed PR head; raw task/diff

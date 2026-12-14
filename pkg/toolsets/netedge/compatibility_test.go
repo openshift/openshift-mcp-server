@@ -3,6 +3,7 @@ package netedge
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -10,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
+	"github.com/containers/kubernetes-mcp-server/pkg/config"
 )
 
 // recordingFilteringProvider records version-specific discovery requests.
@@ -78,12 +80,13 @@ func (s *CompatibilityTestSuite) TestRecordingProviderFailsUnexpectedGroupWideDi
 	s.Empty(provider.calls, "group-wide discovery must not be recorded as a version-specific request")
 }
 
-func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequirements() {
+// exactCompatibilityRequirements lists the exact live GVK each gated tool requires.
+func exactCompatibilityRequirements() map[string]schema.GroupVersionKind {
 	routeGVK := schema.GroupVersionKind{Group: "route.openshift.io", Version: "v1", Kind: "Route"}
 	configMapGVK := schema.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"}
 	endpointSliceGVK := schema.GroupVersionKind{Group: "discovery.k8s.io", Version: "v1", Kind: "EndpointSlice"}
 	podGVK := schema.GroupVersionKind{Group: "", Version: "v1", Kind: "Pod"}
-	expected := map[string]schema.GroupVersionKind{
+	return map[string]schema.GroupVersionKind{
 		(&Toolset{}).GetName() + "_query_prometheus": routeGVK,
 		"inspect_route":         routeGVK,
 		"get_coredns_config":    configMapGVK,
@@ -93,6 +96,10 @@ func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequireme
 		"get_router_info":       podGVK,
 		"get_router_sessions":   podGVK,
 	}
+}
+
+func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequirements() {
+	expected := exactCompatibilityRequirements()
 
 	for _, result := range []bool{true, false} {
 		s.Run(map[bool]string{true: "available", false: "unavailable"}[result], func() {
@@ -114,6 +121,48 @@ func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequireme
 				s.Equal(gvk.GroupVersion().String(), provider.calls[0], "tool %s must request only its exact GVK", name)
 			}
 		})
+	}
+}
+
+func (s *CompatibilityTestSuite) TestMustGatherRegistersArchiveToolsWithoutLiveFilters() {
+	archiveTools := []string{"inspect_route", "get_coredns_config", "get_service_endpoints"}
+	for _, mustGather := range []bool{true, false} {
+		for _, result := range []bool{true, false} {
+			scenario := fmt.Sprintf("must-gather %s/%s", map[bool]string{true: "enabled", false: "disabled"}[mustGather], map[bool]string{true: "available", false: "unavailable"}[result])
+			s.Run(scenario, func() {
+				cfg := config.BaseDefault()
+				enabled := append(append([]string(nil), cfg.Toolsets.Get()...), (&Toolset{}).GetName())
+				if mustGather {
+					enabled = append(enabled, "openshift/mustgather")
+				}
+				cfg.Toolsets.SetForTest(enabled)
+				provider := newRecordingFilteringProvider(s.T(), result, "")
+				tools := (&Toolset{}).GetTools(s.T().Context(), api.ToolsetContext{Inspector: provider, Config: cfg})
+				s.Require().Len(tools, 10)
+				byName := indexToolsByName(tools)
+				s.Require().Len(byName, 10, "tool names must be unique")
+				s.Empty(provider.calls, "constructing tools must not evaluate compatibility filters")
+
+				for name, gvk := range exactCompatibilityRequirements() {
+					tool, found := byName[name]
+					s.Require().True(found, "expected tool %s", name)
+					archiveTool := slices.Contains(archiveTools, name)
+					if archiveTool {
+						_, advertised := tool.Tool.InputSchema.Properties["archive_id"]
+						s.Equal(mustGather, advertised, "tool %s must advertise archive_id only with must-gather", name)
+					}
+					if mustGather && archiveTool {
+						s.Empty(tool.TargetCompatibilityFilters, "archive tool %s must not depend on live discovery with must-gather", name)
+						continue
+					}
+					s.Require().Len(tool.TargetCompatibilityFilters, 1, "tool %s must keep one exact GVK filter", name)
+					provider.reset()
+					provider.kind = gvk.Kind
+					s.Equal(result, tool.TargetCompatibilityFilters[0](s.T().Context()), "tool %s must propagate the provider result", name)
+					s.Equal([]string{gvk.GroupVersion().String()}, provider.calls, "tool %s must request only its exact GVK", name)
+				}
+			})
+		}
 	}
 }
 

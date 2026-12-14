@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -12,8 +14,11 @@ import (
 
 	"github.com/containers/kubernetes-mcp-server/internal/test"
 	configuration "github.com/containers/kubernetes-mcp-server/pkg/config"
+	"github.com/containers/kubernetes-mcp-server/pkg/config/configtest"
 	"github.com/containers/kubernetes-mcp-server/pkg/kubernetes"
+	mg "github.com/containers/kubernetes-mcp-server/pkg/ocp/mustgather"
 	netedgeToolset "github.com/containers/kubernetes-mcp-server/pkg/toolsets/netedge"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -551,4 +556,109 @@ func (s *ToolsetsSuite) TestNetEdgeCoreRequirementsHaveExactGroupAndVersion() {
 			s.requireNetEdgeCatalog(slices.Concat(groups.configMap, groups.pod))
 		})
 	}
+}
+
+// useNetEdgeMustGatherFixture serves handler as the only live target and keeps
+// the default target-compatibility filtering. With mustGatherDirs it also
+// enables openshift/mustgather over those archive directories.
+func (s *ToolsetsSuite) useNetEdgeMustGatherFixture(handler http.Handler, mustGatherDirs ...string) {
+	s.ResetHandlers()
+	s.Handle(handler)
+	s.Cfg = configuration.BaseDefault()
+	s.Cfg.KubeConfig.SetForTest(s.KubeconfigFile(s.T()))
+	test.ApplyEnvtestClientLimits(s.Cfg)
+	enabled := append([]string(nil), s.Cfg.Toolsets.Get()...)
+	enabled = append(enabled, (&netedgeToolset.Toolset{}).GetName())
+	if len(mustGatherDirs) > 0 {
+		quoted := make([]string, 0, len(mustGatherDirs))
+		for _, dir := range mustGatherDirs {
+			quoted = append(quoted, fmt.Sprintf("%q", dir))
+		}
+		configtest.OverlayTOML(s.T(), &s.Cfg, fmt.Sprintf("[toolset_configs.\"openshift/mustgather\"]\nmustgather_dirs = [%s]\n", strings.Join(quoted, ", ")))
+		enabled = append(enabled, "openshift/mustgather")
+	}
+	s.Cfg.Toolsets.SetForTest(enabled)
+	s.Require().True(s.Cfg.EnableTargetCompatibilityToolFilters.Get(), "target-compatibility filtering must be enabled by default")
+	s.InitMcpClient()
+}
+
+func (s *ToolsetsSuite) TestNetEdgeMustGatherKeepsArchiveToolsWithoutLiveGVK() {
+	groups := netEdgeTools((&netedgeToolset.Toolset{}).GetName())
+	root, err := filepath.Abs(filepath.Join("..", "..", "evals", "testdata"))
+	s.Require().NoError(err)
+	first, second := filepath.Join(root, "must-gather"), filepath.Join(root, "must-gather-second")
+	firstID, err := mg.ArchiveIDFromLocalPath(first)
+	s.Require().NoError(err)
+	routes := map[string][]string{"route.openshift.io/v1": {"Route"}}
+	endpointSlices := map[string][]string{"discovery.k8s.io/v1": {"EndpointSlice"}}
+	routesAndEndpointSlices := map[string][]string{"route.openshift.io/v1": {"Route"}, "discovery.k8s.io/v1": {"EndpointSlice"}}
+	testCases := []struct {
+		name             string
+		coreKinds        []string
+		groupVersions    map[string][]string
+		tool             string
+		args             map[string]any
+		firstValue       string
+		secondValue      string
+		liveOnlyAbsent   []string
+		mustGatherAbsent []string
+	}{
+		{
+			name: "Route API group not served", coreKinds: []string{"Pod", "ConfigMap"}, groupVersions: endpointSlices,
+			tool: "inspect_route", args: map[string]any{"namespace": "openshift-console", "route": "console"},
+			firstValue: "console-openshift-console.apps.example.com", secondValue: "console-second.apps.example.com",
+			liveOnlyAbsent: groups.route, mustGatherAbsent: []string{groups.route[0]},
+		},
+		{
+			name: "ConfigMap missing from core v1", coreKinds: []string{"Pod"}, groupVersions: routesAndEndpointSlices,
+			tool: "get_coredns_config", args: map[string]any{},
+			firstValue: "prometheus :9153", secondValue: "forward . 192.0.2.53",
+			liveOnlyAbsent: groups.configMap,
+		},
+		{
+			name: "EndpointSlice API group not served", coreKinds: []string{"Pod", "ConfigMap"}, groupVersions: routes,
+			tool: "get_service_endpoints", args: map[string]any{"namespace": "openshift-ingress", "service": "router-default"},
+			firstValue: "10.128.0.5", secondValue: "10.129.0.9",
+			liveOnlyAbsent: groups.endpointSlice,
+		},
+	}
+	for _, tc := range testCases {
+		archiveArgs := maps.Clone(tc.args)
+		archiveArgs["archive_id"] = firstID
+		s.Run(tc.name+" with must-gather enabled", func() {
+			s.useNetEdgeMustGatherFixture(newNetEdgeDiscoveryFixture(tc.coreKinds, tc.groupVersions), first, second)
+			s.requireNetEdgeCatalog(tc.mustGatherAbsent)
+
+			result, err := s.CallTool(tc.tool, archiveArgs)
+			s.Require().NoError(err)
+			s.Require().False(result.IsError, "%s must read the selected archive: %v", tc.tool, result.Content)
+			s.Require().Len(result.Content, 1)
+			text := result.Content[0].(*mcp.TextContent).Text
+			s.Contains(text, tc.firstValue)
+			s.NotContains(text, tc.secondValue)
+
+			emptyArgs := maps.Clone(tc.args)
+			emptyArgs["archive_id"] = ""
+			result, err = s.CallTool(tc.tool, emptyArgs)
+			s.Require().NoError(err)
+			s.Require().True(result.IsError)
+			s.Contains(result.Content[0].(*mcp.TextContent).Text, "archive_id must not be empty")
+
+			result, err = s.CallTool(tc.tool, tc.args)
+			s.Require().NoError(err)
+			s.True(result.IsError, "a live %s call must fail when the live cluster lacks its GVK", tc.tool)
+			s.NotContains(result.Content[0].(*mcp.TextContent).Text, tc.firstValue, "a live %s call must not read the archive", tc.tool)
+		})
+		s.Run(tc.name+" with must-gather disabled", func() {
+			s.useNetEdgeMustGatherFixture(newNetEdgeDiscoveryFixture(tc.coreKinds, tc.groupVersions))
+			s.requireNetEdgeCatalog(tc.liveOnlyAbsent)
+
+			_, err := s.CallTool(tc.tool, archiveArgs)
+			s.ErrorContains(err, fmt.Sprintf("unknown tool %q", tc.tool))
+		})
+	}
+	s.Run("Pod missing from core v1 with must-gather enabled", func() {
+		s.useNetEdgeMustGatherFixture(newNetEdgeDiscoveryFixture([]string{"ConfigMap"}, routesAndEndpointSlices), first, second)
+		s.requireNetEdgeCatalog(groups.pod)
+	})
 }

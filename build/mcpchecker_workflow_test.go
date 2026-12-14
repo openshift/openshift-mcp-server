@@ -705,21 +705,21 @@ while :; do sleep 0.1; done
 }
 
 func workflowGoVersionMatchesModule(module []byte, version any) bool {
-	return strings.Contains(string(module), "\ngo 1.26.10\n") && version == "1.26.10"
+	return strings.Contains(string(module), "\ngo 1.27.3\n") && version == "1.27.3"
 }
 
 func (suiteState *MCPCheckerWorkflowSuite) TestWorkflowGoVersionRejectsMismatches() {
 	module, err := os.ReadFile(workflowBuildPath(suiteState.T(), "../go.mod"))
 	suiteState.Require().NoError(err)
-	suiteState.Require().True(workflowGoVersionMatchesModule(module, "1.26.10"))
-	for _, version := range []any{"1.26.4", "1.26.9", "1.26", "1.26.x", "stable", "", nil} {
+	suiteState.Require().True(workflowGoVersionMatchesModule(module, "1.27.3"))
+	for _, version := range []any{"1.26.10", "1.27.2", "1.27.4", "1.27", "1.27.x", "stable", "", nil} {
 		suiteState.Run(fmt.Sprint(version), func() {
 			suiteState.False(workflowGoVersionMatchesModule(module, version))
 		})
 	}
-	for _, version := range []string{"1.26.4", "1.26.9", "1.26.11"} {
-		wrongModule := strings.ReplaceAll(string(module), "\ngo 1.26.10\n", "\ngo "+version+"\n")
-		suiteState.False(workflowGoVersionMatchesModule([]byte(wrongModule), "1.26.10"))
+	for _, version := range []string{"1.26.10", "1.27.2", "1.27.4"} {
+		wrongModule := strings.ReplaceAll(string(module), "\ngo 1.27.3\n", "\ngo "+version+"\n")
+		suiteState.False(workflowGoVersionMatchesModule([]byte(wrongModule), "1.27.3"))
 	}
 }
 
@@ -846,13 +846,13 @@ func (suiteState *MCPCheckerWorkflowSuite) TestWorkflowTrustStructureAndLiteralH
 	}
 	module, err := os.ReadFile(workflowBuildPath(suiteState.T(), "../go.mod"))
 	suiteState.Require().NoError(err)
-	suiteState.Contains(string(module), "\ngo 1.26.10\n")
+	suiteState.Contains(string(module), "\ngo 1.27.3\n")
 	for _, jobName := range []string{"candidate-build", "run-evaluation"} {
 		toolchainSteps := 0
 		for _, step := range workflow.Jobs[jobName].Steps {
 			if strings.HasPrefix(step.Uses, "actions/setup-go@") {
 				toolchainSteps++
-				suiteState.Equal("1.26.10", step.With["go-version"])
+				suiteState.Equal("1.27.3", step.With["go-version"])
 				suiteState.True(workflowGoVersionMatchesModule(module, step.With["go-version"]), jobName)
 				suiteState.Equal(false, step.With["cache"])
 			}
