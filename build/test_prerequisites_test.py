@@ -175,6 +175,7 @@ class TestPrerequisites(unittest.TestCase):
             self.prepare()
         (self.root / "cache").unlink()
         (self.root / "cache").mkdir(mode=0o755)
+        (self.root / "cache").chmod(0o755)
         with self.assertRaises(RuntimeError):
             self.prepare()
 
@@ -247,6 +248,11 @@ class TestPrerequisites(unittest.TestCase):
                     marker.unlink()
                 environment = dict(os.environ, PATH=str(binary), HOME=home, TMPDIR=str(temporary), GOFLAGS="-mod=readonly -p=1", XDG_DATA_HOME=str(data_directory), OWNED_MARKER=str(marker), OWNED_SENTINEL="retained", FIXTURE_EXIT=str(child_exit), FIXTURE_PORT=str(self.server_port), FIXTURE_PLATFORM=json.dumps(profile) if profile else "", KUBECONFIG="/dev/null", PYTHONDONTWRITEBYTECODE="1")
                 environment.pop("XDG_CACHE_HOME", None)
+                # An outer make can pass overrides through these variables; clear them so every nested
+                # fixture make below, including the later loops that reuse this environment, keeps the
+                # GOFLAGS set above.
+                for name in ("MAKEFLAGS", "GNUMAKEFLAGS", "MAKEOVERRIDES"):
+                    environment.pop(name, None)
                 command = [str(binary / "python3"), "build/test-prerequisites.py"] if direct else [str(binary / "make"), "test"]
                 result = subprocess.run(command, cwd=fixture, env=environment, capture_output=True, timeout=30)
                 self.assertEqual(child_exit if direct else (2 if child_exit else 0), result.returncode, result.stderr)
@@ -463,6 +469,7 @@ class TestPrerequisites(unittest.TestCase):
     def test_parent_symlink_rejected_before_creation(self):
         outside = self.root / "outside"
         outside.mkdir(mode=0o755)
+        outside.chmod(0o755)
         alias = self.root / "alias"
         alias.symlink_to(outside, target_is_directory=True)
         with self.assertRaises((OSError, RuntimeError)):
@@ -473,6 +480,7 @@ class TestPrerequisites(unittest.TestCase):
     def test_new_directory_swap_cannot_chmod_victim(self):
         victim = self.root / "victim"
         victim.mkdir(mode=0o755)
+        victim.chmod(0o755)
         target = self.root / "new-cache"
         original = os.mkdir
         def swap(component, *arguments, **keywords):
