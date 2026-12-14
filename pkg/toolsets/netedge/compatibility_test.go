@@ -2,6 +2,7 @@ package netedge
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -11,13 +12,24 @@ import (
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 )
 
+// recordingFilteringProvider records version-specific discovery requests.
+// Netedge filters must request an exact group version, so group-wide discovery
+// reports a test failure: api.AnyTargetHasGVK fails open on discovery errors and
+// would otherwise keep the tool visible.
 type recordingFilteringProvider struct {
 	api.ClusterInspector
 	api.TargetProvider
+	t        testing.TB
 	result   bool
 	kind     string
 	calls    []string
 	contexts []context.Context
+}
+
+const unexpectedGroupWideDiscovery = "unexpected group-wide discovery for API group %q: netedge filters must request an exact group version"
+
+func newRecordingFilteringProvider(t testing.TB, result bool, kind string) *recordingFilteringProvider {
+	return &recordingFilteringProvider{t: t, result: result, kind: kind}
 }
 
 func (provider *recordingFilteringProvider) Discovery() api.AggregateDiscovery { return provider }
@@ -35,10 +47,35 @@ func (provider *recordingFilteringProvider) ServerResourcesForGroupVersion(ctx c
 		return &metav1.APIResourceList{GroupVersion: groupVersion, APIResources: kinds}, nil
 	})
 }
+func (provider *recordingFilteringProvider) ServerResourcesForGroup(ctx context.Context, group string) api.Results[[]*metav1.APIResourceList] {
+	provider.t.Errorf(unexpectedGroupWideDiscovery, group)
+	return api.NewResults(ctx, provider, func(context.Context, string) ([]*metav1.APIResourceList, error) {
+		return nil, fmt.Errorf(unexpectedGroupWideDiscovery, group)
+	})
+}
 func (provider *recordingFilteringProvider) reset() { provider.calls = nil; provider.contexts = nil }
+
+// failureRecorder captures failures reported through testing.TB.Errorf.
+type failureRecorder struct {
+	testing.TB
+	failures []string
+}
+
+func (recorder *failureRecorder) Errorf(format string, args ...any) {
+	recorder.failures = append(recorder.failures, fmt.Sprintf(format, args...))
+}
 
 type CompatibilityTestSuite struct {
 	suite.Suite
+}
+
+func (s *CompatibilityTestSuite) TestRecordingProviderFailsUnexpectedGroupWideDiscovery() {
+	recorder := &failureRecorder{TB: s.T()}
+	provider := newRecordingFilteringProvider(recorder, false, "Route")
+	visible := api.AnyTargetHasGVK(s.T().Context(), provider, schema.GroupVersionKind{Group: "route.openshift.io", Kind: "Route"})
+	s.True(visible, "the returned error alone fails open and would leave the tool visible")
+	s.Equal([]string{fmt.Sprintf(unexpectedGroupWideDiscovery, "route.openshift.io")}, recorder.failures)
+	s.Empty(provider.calls, "group-wide discovery must not be recorded as a version-specific request")
 }
 
 func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequirements() {
@@ -59,7 +96,7 @@ func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequireme
 
 	for _, result := range []bool{true, false} {
 		s.Run(map[bool]string{true: "available", false: "unavailable"}[result], func() {
-			provider := &recordingFilteringProvider{result: result}
+			provider := newRecordingFilteringProvider(s.T(), result, "")
 			tools := (&Toolset{}).GetTools(s.T().Context(), api.ToolsetContext{Inspector: provider})
 			s.Require().Len(tools, 10)
 
@@ -81,7 +118,7 @@ func (s *CompatibilityTestSuite) TestToolsetRegistersExactCompatibilityRequireme
 }
 
 func (s *CompatibilityTestSuite) TestLocalProbesAreUnfiltered() {
-	provider := &recordingFilteringProvider{result: true}
+	provider := newRecordingFilteringProvider(s.T(), true, "")
 	tools := indexToolsByName((&Toolset{}).GetTools(s.T().Context(), api.ToolsetContext{Inspector: provider}))
 
 	for _, name := range []string{"probe_dns_local", "probe_http"} {
@@ -93,7 +130,7 @@ func (s *CompatibilityTestSuite) TestLocalProbesAreUnfiltered() {
 }
 
 func (s *CompatibilityTestSuite) TestInitQueryPrometheusUsesSuppliedProvider() {
-	provider := &recordingFilteringProvider{result: true, kind: "Route"}
+	provider := newRecordingFilteringProvider(s.T(), true, "Route")
 	ctx, cancel := context.WithCancel(s.T().Context())
 	defer cancel()
 	tools := InitQueryPrometheus(context.Background(), provider)
@@ -116,7 +153,9 @@ func (s *CompatibilityTestSuite) TestDirectConstructorsUseExactKindsAndContext()
 		{(&Toolset{}).GetName() + "_query_prometheus", "route.openshift.io/v1", "Route", InitQueryPrometheus},
 		{"inspect_route", "route.openshift.io/v1", "Route", initRoutes},
 		{"get_coredns_config", "v1", "ConfigMap", initCoreDNS},
-		{"get_service_endpoints", "discovery.k8s.io/v1", "EndpointSlice", initEndpoints},
+		{"get_service_endpoints", "discovery.k8s.io/v1", "EndpointSlice", func(ctx context.Context, inspector api.ClusterInspector) []api.ServerTool {
+			return initEndpoints(ctx, inspector, nil)
+		}},
 		{"exec_dns_in_pod", "v1", "Pod", initExecDNSInPod},
 		{"get_router_config", "v1", "Pod", initRouter},
 		{"get_router_info", "v1", "Pod", initRouter},
@@ -128,7 +167,7 @@ func (s *CompatibilityTestSuite) TestDirectConstructorsUseExactKindsAndContext()
 	for _, contract := range contracts {
 		s.Run(contract.name, func() {
 			for _, kind := range []string{contract.kind, "DifferentKind"} {
-				inspector := &recordingFilteringProvider{result: true, kind: kind}
+				inspector := newRecordingFilteringProvider(s.T(), true, kind)
 				ctx, cancel := context.WithCancel(s.T().Context())
 				defer cancel()
 				tools := contract.construct(context.Background(), inspector)

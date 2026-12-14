@@ -234,6 +234,20 @@ alertmanager_url = %q
 	}
 }
 
+func (s *ToolsetSuite) TestInsecureTLSConfigurationRejected() {
+	for _, toolset := range []string{"observability/metrics", "observability/incidents"} {
+		s.Run(toolset, func() {
+			_, err := config.ReadToml(s.T().Context(), []byte(fmt.Sprintf(`
+[toolset_configs.%q]
+prometheus_url = "https://prometheus.example"
+alertmanager_url = "https://alerts.example"
+insecure = true
+`, toolset)), config.WithBaseDefault())
+			s.ErrorContains(err, fmt.Sprintf("failed to validate extended config for '%s': insecure=true is no longer supported", toolset))
+		})
+	}
+}
+
 func (s *ToolsetSuite) TestIncidentArguments() {
 	const tomlConfig = `
 [toolset_configs."observability/metrics"]
@@ -340,11 +354,6 @@ prometheus_url = "https://unused.example"
 			name:      "maximum time range and case-insensitive severity",
 			arguments: `{"time_range":360,"min_severity":"WARNING"}`, trustCA: true,
 			wantToken: "header-token", wantHours: 360,
-		},
-		{
-			name:     "insecure TLS is rejected",
-			settings: `insecure = true`, arguments: `{}`,
-			wantError: "insecure TLS is not supported for observability backends",
 		},
 		{
 			name:      "certificate verification enabled by default",

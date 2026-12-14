@@ -69,7 +69,7 @@ class EvalStartup(unittest.TestCase):
                     "make", "-f", str(self.repository / "build/evals.mk"), "-o", "build", "run-server",
                     "BINARY_NAME=server", "MCP_CONFIG_DIR=" + str(source), "MCP_EVAL_CONFIG_DIR=" + str(generated),
                     "MCP_EVAL_KUBECONFIG=" + str(self.kubeconfig), "MCP_PORT=" + str(port),
-                    "MCP_HEALTH_TIMEOUT=10", "MCP_HEALTH_INTERVAL=1", "TOOLSETS=core,config", "READ_ONLY=true",
+                    "MCP_HEALTH_TIMEOUT=10", "MCP_HEALTH_INTERVAL=1", "TOOLSETS=core,config", "READ_ONLY=true", "APPS_ENABLED=false",
                 ], cwd=working, env=environment, stdout=output, stderr=subprocess.STDOUT, timeout=30)
             finally:
                 pidfile = working / ".mcp-server.pid"
@@ -81,7 +81,7 @@ class EvalStartup(unittest.TestCase):
         self.assertIn("MCP server is ready", log)
         for original in source.glob("*.toml"):
             self.assertEqual(original.read_bytes(), (generated / original.name).read_bytes())
-        self.assertEqual('read_only = true\ntoolsets = ["core", "config"]\n', (generated / "zz-eval-overrides.toml").read_text())
+        self.assertEqual('read_only = true\napps_enabled = false\ntoolsets = ["core", "config"]\n', (generated / "zz-eval-overrides.toml").read_text())
 
     def test_each_observability_insecure_flag_stays_rejected(self):
         source = (self.repository / "dev/config/mcp-configs/obs.toml").read_text()
