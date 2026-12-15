@@ -17,8 +17,10 @@
     {
       "description": "Group PatternFly monorepo packages into a single PR",
       "groupName": "PatternFly",
-      "matchPackagePrefixes": ["@patternfly/"],
-      "matchManagers": ["npm"]
+      "matchManagers": ["npm"],
+      "matchPackageNames": [
+        "@patternfly/{/,}**"
+      ]
     },
     {
       "matchCategories": ["python"],
