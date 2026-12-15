@@ -16,11 +16,15 @@ func offlineEnabled(cfg *config.Config) bool {
 }
 
 // withOfflineSupport advertises archive selection only when must-gather is enabled.
+// Archive reads do not use the live cluster, so when must-gather is enabled the tools
+// also drop their live target-compatibility filters and stay registered when the
+// live cluster lacks their GVK.
 func withOfflineSupport(tools []api.ServerTool, cfg *config.Config) []api.ServerTool {
 	if !offlineEnabled(cfg) {
 		return tools
 	}
 	for i := range tools {
+		tools[i].TargetCompatibilityFilters = nil
 		tool := &tools[i].Tool
 		tool.Description += " Set archive_id to read a must-gather archive instead of the live cluster."
 		if tool.InputSchema.Properties == nil {

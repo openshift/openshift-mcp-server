@@ -5,7 +5,7 @@ metadata:
   namespace: resize-pv
 spec:
   # setup.sh selects a StorageClass that supports volume expansion.
-  storageClassName: __STORAGE_CLASS_NAME__
+  storageClassName: EXPANDABLE_STORAGE_CLASS
   accessModes:
     - ReadWriteOnce
   resources:

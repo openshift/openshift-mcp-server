@@ -1,6 +1,7 @@
 package netedge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -17,7 +18,13 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func initEndpoints(cfg *config.Config) []api.ServerTool {
+var serviceEndpointSliceGVK = schema.GroupVersionKind{
+	Group:   "discovery.k8s.io",
+	Version: "v1",
+	Kind:    "EndpointSlice",
+}
+
+func initEndpoints(ctx context.Context, inspector api.ClusterInspector, cfg *config.Config) []api.ServerTool {
 	properties := core.PageProperties(map[string]*jsonschema.Schema{
 		"namespace": {Type: "string", Description: "Service namespace"},
 		"service":   {Type: "string", Description: "Service name"},
@@ -60,7 +67,8 @@ func initEndpoints(cfg *config.Config) []api.ServerTool {
 				}},
 				Namespace: &api.RBACNamespace{Argument: "namespace"},
 			}),
-			Handler: getServiceEndpoints,
+			Handler:                    getServiceEndpoints,
+			TargetCompatibilityFilters: []api.TargetCompatibilityFilter{targetHasGVK(inspector, serviceEndpointSliceGVK)},
 		},
 	}, cfg)
 }

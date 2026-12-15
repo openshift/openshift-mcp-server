@@ -22,16 +22,16 @@ func (t *Toolset) GetDescription() string {
 	return defaults.ToolsetDescription()
 }
 
-func (t *Toolset) GetTools(_ context.Context, toolsetContext api.ToolsetContext) []api.ServerTool {
+func (t *Toolset) GetTools(ctx context.Context, toolsetContext api.ToolsetContext) []api.ServerTool {
 	return slices.Concat(
-		InitQueryPrometheus(),
-		withOfflineSupport(initCoreDNS(), toolsetContext.Config),
-		initEndpoints(toolsetContext.Config),
+		InitQueryPrometheus(ctx, toolsetContext.Inspector),
+		withOfflineSupport(initCoreDNS(ctx, toolsetContext.Inspector), toolsetContext.Config),
+		initEndpoints(ctx, toolsetContext.Inspector, toolsetContext.Config),
 		initProbeDNSLocal(),
 		initProbeHTTP(),
-		withOfflineSupport(initRoutes(), toolsetContext.Config),
-		initExecDNSInPod(),
-		initRouter(),
+		withOfflineSupport(initRoutes(ctx, toolsetContext.Inspector), toolsetContext.Config),
+		initExecDNSInPod(ctx, toolsetContext.Inspector),
+		initRouter(ctx, toolsetContext.Inspector),
 	)
 }
 
