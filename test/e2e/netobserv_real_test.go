@@ -607,6 +607,31 @@ func waitForNetObservTraffic(ctx context.Context, t *testing.T, mcpClient *test.
 	require.Failf(t, "expected generated flow did not appear within 5 minutes", "last response: %s", lastResponse)
 }
 
+// netObservRealRBACValues grants the real NetObserv test its plugin and Thanos
+// metrics permissions in addition to core Kubernetes view permissions.
+func netObservRealRBACValues() map[string]any {
+	return mergeValues(viewClusterRoleBindingValues(), map[string]any{
+		"rbac": map[string]any{
+			"extraClusterRoleBindings": []map[string]any{
+				{
+					"name": "netobserv-metrics-reader",
+					"roleRef": map[string]any{
+						"name":     "netobserv-metrics-reader",
+						"external": true,
+					},
+				},
+				{
+					"name": "cluster-monitoring-view",
+					"roleRef": map[string]any{
+						"name":     "cluster-monitoring-view",
+						"external": true,
+					},
+				},
+			},
+		},
+	})
+}
+
 // TestNetObservReal tests NetObserv MCP tools against a FlowCollector with Loki enabled.
 // Set NETOBSERV_OPERATOR=deploy to reuse a ready installation or deploy missing prerequisites.
 func TestNetObservReal(t *testing.T) {
