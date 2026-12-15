@@ -11,6 +11,7 @@
   "rebaseLabel": "needs-rebase",
   "rebaseWhen": "behind-base-branch",
   "recreateWhen": "always",
+  "commitMessagePrefix": "NO-JIRA: ",
   "commitMessageSuffix": "{{baseBranch}}",
   "ignorePaths": ["Dockerfile", "/npm/**", "/docs/**", "/python/**"],
   "packageRules": [
