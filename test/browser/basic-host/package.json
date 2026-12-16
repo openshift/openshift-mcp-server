@@ -6,7 +6,7 @@
     "build": "tsc --noEmit && INPUT=index.html vite build && INPUT=sandbox.html vite build"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/core": "2.4.0",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "cors": "2.8.6",
@@ -24,6 +24,6 @@
     "@vitejs/plugin-react": "6.3.1",
     "bun": "1.4.5",
     "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "vite": "8.4.2"
   }
 }
