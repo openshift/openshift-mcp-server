@@ -11,8 +11,8 @@ require (
 	github.com/go-logr/logr v1.4.4
 	github.com/go-openapi/runtime v0.33.6
 	github.com/go-openapi/strfmt v0.27.5
-	github.com/google/gnostic-models v0.7.2
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/gnostic-models v0.7.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
 	github.com/korrel8r/korrel8r/pkg/api v0.13.8
 	github.com/korrel8r/korrel8r/pkg/mcp v0.13.8
@@ -49,23 +49,23 @@ require (
 	go.opentelemetry.io/otel/sdk/log v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	golang.org/x/mod v0.43.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.16.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	helm.sh/helm/v3 v3.22.2
-	k8s.io/api v0.37.3
-	k8s.io/apiextensions-apiserver v0.37.3
-	k8s.io/apimachinery v0.37.3
-	k8s.io/cli-runtime v0.37.3
-	k8s.io/client-go v0.37.3
+	k8s.io/api v0.37.4
+	k8s.io/apiextensions-apiserver v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/cli-runtime v0.37.4
+	k8s.io/client-go v0.37.4
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098
-	k8s.io/kubectl v0.37.3
-	k8s.io/metrics v0.37.3
-	k8s.io/streaming v0.37.4
+	k8s.io/kubectl v0.37.4
+	k8s.io/metrics v0.37.4
+	k8s.io/streaming v0.38.0
 	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
 	knative.dev/pkg v0.0.0-20260918182429-5dc1978f0042
 	sigs.k8s.io/controller-runtime v0.25.3
@@ -203,8 +203,8 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
-	k8s.io/apiserver v0.37.3 // indirect
-	k8s.io/component-base v0.37.3 // indirect
+	k8s.io/apiserver v0.37.4 // indirect
+	k8s.io/component-base v0.37.4 // indirect
 	oras.land/oras-go/v2 v2.6.4 // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
 	sigs.k8s.io/kustomize/api v0.21.1 // indirect
