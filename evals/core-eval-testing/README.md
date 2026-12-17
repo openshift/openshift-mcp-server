@@ -6,6 +6,10 @@ Eval configurations for running task suites across different LLM providers and a
 
 Each subdirectory follows the pattern `<agent-type>-<provider>/`:
 
+Model evaluation slots use `builtin-<model-family>-latest/` and, where configured,
+`builtin-<model-family>-previous/`, with explicit model IDs in `agent.yaml`.
+They share suite configs via symlinks (see [Model evaluation slots](../README.md#model-evaluation-slots)).
+
 - `builtin-*` — uses the built-in `llm-agent` with the provider's API directly
 - `acp-*` — uses the Agent Communication Protocol (ACP) with an external agent process
 
