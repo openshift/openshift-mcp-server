@@ -14,5 +14,6 @@ import (
 	_ "github.com/containers/kubernetes-mcp-server/pkg/toolsets/netobserv"
 	_ "github.com/containers/kubernetes-mcp-server/pkg/toolsets/otelcol"
 	_ "github.com/containers/kubernetes-mcp-server/pkg/toolsets/tekton"
+	_ "github.com/containers/kubernetes-mcp-server/pkg/toolsets/tnf"
 	_ "github.com/containers/kubernetes-mcp-server/pkg/toolsets/traces"
 )

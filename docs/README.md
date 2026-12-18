@@ -34,6 +34,7 @@ Choose the guide that matches your needs:
 - **[Korrel8r](korrel8r.md)** - Correlate Kubernetes resources with observability signals
 - **[KubeVirt](kubevirt.md)** - KubeVirt virtual machine management tools
 - **[Tekton](tekton.md)** - Tekton PipelineRun, TaskRun, and troubleshooting tools
+- **[TNF](tnf.md)** - Two-Node Fencing diagnostics (pacemaker, STONITH, BMC health)
 
 ## Feature Specifications
 

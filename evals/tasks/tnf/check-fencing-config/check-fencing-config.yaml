@@ -1,0 +1,17 @@
+kind: Task
+apiVersion: mcpchecker/v1alpha2
+metadata:
+  labels:
+    suite: tnf
+  name: check-fencing-config
+  difficulty: easy
+spec:
+  assertions:
+    toolsUsed:
+      - server: kubernetes
+        toolPattern: "tnf_check_fencing_config"
+  prompt:
+    inline: Check the fencing configuration for this Two-Node Fencing cluster. Verify that BareMetalHost resources exist, BMC credentials are valid, and the cluster topology matches a TNF profile.
+  verify:
+    - llmJudge:
+        contains: "BMC"
